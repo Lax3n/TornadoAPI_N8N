@@ -863,7 +863,7 @@ export class TornadoApi implements INodeType {
 				displayOptions: { show: { resource: ['storage'] } },
 				options: [
 					{ name: 'Configure Azure Blob', value: 'configureBlob', description: 'Configure Azure Blob Storage', action: 'Configure azure blob storage' },
-					{ name: 'Configure Bucket (Legacy)', value: 'configureBucket', description: '[Deprecated] Configure S3 bucket using legacy endpoint', action: 'Configure bucket legacy' },
+					{ name: 'Configure Bucket (Legacy)', value: 'configureBucket', description: '[Deprecated] Same as Configure S3 (sends to /user/s3)', action: 'Configure bucket legacy' },
 					{ name: 'Configure GCS', value: 'configureGcs', description: 'Configure Google Cloud Storage', action: 'Configure GCS storage' },
 					{ name: 'Configure OSS', value: 'configureOss', description: 'Configure Alibaba Cloud OSS', action: 'Configure OSS storage' },
 					{ name: 'Configure S3', value: 'configureS3', description: 'Configure an S3-compatible storage provider', action: 'Configure S3 storage' },
@@ -871,7 +871,7 @@ export class TornadoApi implements INodeType {
 					{ name: 'Delete GCS', value: 'deleteGcs', description: 'Remove Google Cloud Storage configuration', action: 'Delete GCS configuration' },
 					{ name: 'Delete OSS', value: 'deleteOss', description: 'Remove Alibaba Cloud OSS configuration', action: 'Delete OSS configuration' },
 					{ name: 'Delete S3', value: 'deleteS3', description: 'Remove S3 storage configuration', action: 'Delete S3 configuration' },
-					{ name: 'Reset Bucket (Legacy)', value: 'resetBucket', description: '[Deprecated] Reset to default storage using legacy endpoint', action: 'Reset bucket legacy' },
+					{ name: 'Reset Bucket (Legacy)', value: 'resetBucket', description: '[Deprecated] Same as Delete S3 (sends to /user/s3)', action: 'Reset bucket legacy' },
 				],
 				default: 'configureS3',
 			},
@@ -1624,11 +1624,11 @@ export class TornadoApi implements INodeType {
 						const region = this.getNodeParameter('region', i) as string;
 						const accessKey = this.getNodeParameter('accessKey', i) as string;
 						const secretKey = this.getNodeParameter('secretKey', i) as string;
-						responseData = await this.helpers.httpRequest({ method: 'POST', url: `${baseUrl}/user/bucket`, body: { endpoint, bucket, region, access_key: accessKey, secret_key: secretKey }, json: true, headers: { 'x-api-key': credentials.apiKey as string, 'Content-Type': 'application/json' } });
+						responseData = await this.helpers.httpRequest({ method: 'POST', url: `${baseUrl}/user/s3`, body: { endpoint, bucket, region, access_key: accessKey, secret_key: secretKey }, json: true, headers: { 'x-api-key': credentials.apiKey as string, 'Content-Type': 'application/json' } });
 					}
 
 					if (operation === 'resetBucket') {
-						responseData = await this.helpers.httpRequest({ method: 'DELETE', url: `${baseUrl}/user/bucket`, json: true, headers: { 'x-api-key': credentials.apiKey as string } });
+						responseData = await this.helpers.httpRequest({ method: 'DELETE', url: `${baseUrl}/user/s3`, json: true, headers: { 'x-api-key': credentials.apiKey as string } });
 					}
 				}
 
