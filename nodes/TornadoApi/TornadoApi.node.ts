@@ -1554,20 +1554,21 @@ export class TornadoApi implements INodeType {
 
 				// ==================== STORAGE ====================
 				if (resource === 'storage') {
-					if (operation === 'configureS3') {
-						const endpoint = this.getNodeParameter('s3Endpoint', i) as string;
-						const bucket = this.getNodeParameter('s3Bucket', i) as string;
-						const region = this.getNodeParameter('s3Region', i) as string;
-						const access_key = this.getNodeParameter('s3AccessKey', i) as string;
-						const secret_key = this.getNodeParameter('s3SecretKey', i) as string;
-						const opts = this.getNodeParameter('s3Options', i) as { folder_prefix?: string; folder_name?: string };
+					if (operation === 'configureS3' || operation === 'configureBucket') {
+						const legacy = operation === 'configureBucket';
+						const endpoint = this.getNodeParameter(legacy ? 'endpoint' : 's3Endpoint', i) as string;
+						const bucket = this.getNodeParameter(legacy ? 'bucket' : 's3Bucket', i) as string;
+						const region = this.getNodeParameter(legacy ? 'region' : 's3Region', i) as string;
+						const access_key = this.getNodeParameter(legacy ? 'accessKey' : 's3AccessKey', i) as string;
+						const secret_key = this.getNodeParameter(legacy ? 'secretKey' : 's3SecretKey', i) as string;
+						const opts = legacy ? {} : this.getNodeParameter('s3Options', i) as { folder_prefix?: string; folder_name?: string };
 						const body: Record<string, unknown> = { endpoint, bucket, region, access_key, secret_key };
 						if (opts.folder_prefix) body.folder_prefix = opts.folder_prefix;
-						if (opts.folder_name) body.folder_name = opts.folder_name;
+						if (opts.folder_name) body.base_folder = opts.folder_name;
 						responseData = await this.helpers.httpRequest({ method: 'POST', url: `${baseUrl}/user/s3`, body, json: true, headers: { 'x-api-key': credentials.apiKey as string, 'Content-Type': 'application/json' } });
 					}
 
-					if (operation === 'deleteS3') {
+					if (operation === 'deleteS3' || operation === 'resetBucket') {
 						responseData = await this.helpers.httpRequest({ method: 'DELETE', url: `${baseUrl}/user/s3`, json: true, headers: { 'x-api-key': credentials.apiKey as string } });
 					}
 
@@ -1616,19 +1617,6 @@ export class TornadoApi implements INodeType {
 
 					if (operation === 'deleteOss') {
 						responseData = await this.helpers.httpRequest({ method: 'DELETE', url: `${baseUrl}/user/oss`, json: true, headers: { 'x-api-key': credentials.apiKey as string } });
-					}
-
-					if (operation === 'configureBucket') {
-						const endpoint = this.getNodeParameter('endpoint', i) as string;
-						const bucket = this.getNodeParameter('bucket', i) as string;
-						const region = this.getNodeParameter('region', i) as string;
-						const accessKey = this.getNodeParameter('accessKey', i) as string;
-						const secretKey = this.getNodeParameter('secretKey', i) as string;
-						responseData = await this.helpers.httpRequest({ method: 'POST', url: `${baseUrl}/user/s3`, body: { endpoint, bucket, region, access_key: accessKey, secret_key: secretKey }, json: true, headers: { 'x-api-key': credentials.apiKey as string, 'Content-Type': 'application/json' } });
-					}
-
-					if (operation === 'resetBucket') {
-						responseData = await this.helpers.httpRequest({ method: 'DELETE', url: `${baseUrl}/user/s3`, json: true, headers: { 'x-api-key': credentials.apiKey as string } });
 					}
 				}
 
