@@ -9,7 +9,7 @@ Download YouTube videos & Spotify podcasts directly in your n8n workflows.
 - **🎬 Video Clipping**: Extract segments with `clip_start` and `clip_end` timestamps
 - **📺 Live Stream Recording**: Record live streams with `live_recording`, `live_from_start`, `max_duration`
 - **📊 Resolution Selection**: Limit quality with `max_resolution` (4K, 1080p, 720p, etc.)
-- **📈 Dashboard Resource**: New operations for stats, daily metrics, cluster activity, billing
+- **📈 Dashboard Resource**: operations for stats, daily metrics, cluster activity, billing. They require a dashboard session and do not work with an API key
 - **🔔 Enhanced Webhook Trigger**: New events (`batch_completed`, `progress`) and `job_id` filter
 - **⚡ Progress Webhooks**: Get real-time updates during download/mux/upload stages
 
@@ -114,7 +114,7 @@ Check the current status of a job.
 
 ### Dashboard Operations (NEW in v1.1.0)
 
-Monitor your Tornado API usage directly from n8n.
+> These operations do not work with an API key: the dashboard routes require a signed-in session. To read your usage, use **Account > Get Usage**.
 
 #### Dashboard → Get Stats
 Get aggregated statistics for your API key.

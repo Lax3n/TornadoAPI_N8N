@@ -1,6 +1,6 @@
 # Tornado API node for n8n: developer guide
 
-Describes the code as of December 25, 2026 (commit `3337ef9`). It does not certify any published package or running service.
+Describes the code as of December 25, 2026 (commit `3337ef9`). It does not describe the package published on npm: npm also has a version 1.3.2, published on February 24, 2026, but that build is older than this code.
 
 This package adds two nodes to n8n: **Tornado API**, which calls the API, and **Tornado API Trigger**, which receives its webhooks. For a user-level introduction, read the [README](README.md).
 
@@ -70,7 +70,7 @@ Use **Start** for a batch whose jobs were created paused.
 
 ### Dashboard
 
-These read-only operations use `dashboardBaseUrl`.
+**These six operations do not work with an API key.** The dashboard routes require a signed-in dashboard session, and the node sends only `x-api-key`. Changing `dashboardBaseUrl` does not help. To read your usage, use **Account > `getUsage`** (`GET /usage`).
 
 | Operation | Request |
 |---|---|
@@ -90,7 +90,7 @@ These read-only operations use `dashboardBaseUrl`.
 | Google Cloud Storage | `configureGcs` | `deleteGcs` | `/user/gcs` |
 | Alibaba OSS | `configureOss` | `deleteOss` | `/user/oss` |
 
-`configureBucket` and `resetBucket` are legacy operations, kept so that old workflows still run. They use `/user/s3`. Their provider field has no effect. Use the S3 operations in new workflows.
+`configureBucket` and `resetBucket` are legacy operations. In this code they use `/user/s3`. In the package published on npm as 1.3.2 they still call `/user/bucket`, a route that the API no longer has, so they fail there. Their provider field has no effect. Use the S3 operations in new workflows.
 
 These operations change the storage of the whole account, not of one job.
 
@@ -113,12 +113,14 @@ Slack levels are `all`, `errors_only` and `warnings_only`.
 | `audio_only`, `audio_codec`, `audio_bitrate` | Audio output |
 | `quality_preset` | `highest`, `high`, `medium`, `low`, `lowest`. Overrides `video_quality` |
 | `clip_start`, `clip_end` | Download only one part |
-| `live_recording`, `live_from_start`, `wait_for_live`, `max_duration` | Live streams |
-| `download_subtitles`, `download_thumbnail` | Extra files |
+| `live_recording`, `live_from_start`, `max_duration` | Live streams. `max_duration` limits live recordings only: on-demand videos are delivered, and billed, in full |
+| `wait_for_live` | **No effect.** The API field is `wait_for_video`; the API ignores the name that the node sends |
+| `download_subtitles`, `download_thumbnail` | Extra files. Do not rely on the thumbnail for YouTube |
 | `folder`, `filename` | Destination path and name |
 | `paused` | Create a Spotify show batch without starting it, so that you can rename its jobs first |
 | `webhook_url`, `enable_progress_webhook` | Notifications to your URL |
 
+- The storage field **Folder Name** has no effect either: the node sends `folder_name`, and the API reads `base_folder`.
 - With `best`, the node sends no resolution and the API uses its default.
 - Options that are off or empty are not sent. You cannot use the node to send an explicit `false`.
 - Bulk creation has no `webhook_url`, `paused` or `enable_progress_webhook` option. The file name is set for each URL.
@@ -137,11 +139,13 @@ The node does not register the URL for you.
 |---|---|
 | `all` | Always |
 | `completed` (default) | `type` is `job_completed` and `status` is `Completed` |
-| `failed` | `type` is `job_completed` and `status` is `Failed` |
+| `failed` | **Never.** The node expects `job_completed` with the status `Failed`, but the API sends a failure as `job_failed`, and refused content as `job_warning` |
 | `batch_completed` | `type` is `batch_completed` |
 | `progress` | `type` is `progress` |
 
-Two optional filters keep one job (`jobId`) or one batch (`batchId`). The output is the received JSON body, unchanged.
+**To be told about failures, choose `all`** and add an **IF** node that keeps `job_failed`, `job_warning` and `job_skipped`. The [webhook documentation](https://docs.tornadoapi.io/features/webhooks) lists every event.
+
+Two optional filters keep one job (`jobId`) or one batch (`batchId`). Only `batch_completed` carries a `batch_id`, so the batch filter drops every job event. The output is the received JSON body, unchanged.
 
 **The trigger does not verify who sent the request.** Treat its content as untrusted. Before an important action, use **Get Status** with the received job ID and rely on that answer.
 
@@ -152,16 +156,16 @@ For an event that does not match, the node returns `noWebhookResponse: true` and
 - Each input item gives one output item. A list is returned inside one item, so use **Split Out** to handle each entry.
 - With **Continue On Fail**, a failed item gives `{ "error": "<message>" }`. The next items still run.
 - Without it, the node stops with an n8n API error.
-- The node does not retry. Use **Retry On Fail** in the node settings for read operations. Retrying **Create** can create a second job.
+- The node does not retry. Use **Retry On Fail** in the node settings for read operations only. Never use it on **Create**, **Create Bulk** or **Retry**: n8n runs the whole node again, so the items that had already succeeded are created and billed a second time. Use **Continue On Fail**, look at **List**, then submit only the items in error.
 - The action node does not wait for a download to finish. Use the trigger, or a loop with **Wait** and **Get Status**.
 
 | Symptom | Check |
 |---|---|
 | Credential test fails | API key and `baseUrl` |
-| Only dashboard operations fail | `dashboardBaseUrl` |
+| Dashboard operations fail | Expected with an API key: use `getUsage` |
 | Unexpected 404 | Trailing slash in `baseUrl`, or wrong ID |
-| Trigger never runs | Workflow active, production URL used, URL reachable from the internet, event filter |
-| Option has no effect | Its value is empty, off, or `best` |
+| Trigger never runs | Workflow active, production URL used, URL reachable from the internet, event filter (`failed` never passes, see above) |
+| Option has no effect | Its value is empty, off, or `best`; or it is `wait_for_live` or **Folder Name** |
 
 ## Compatibility
 
@@ -228,18 +232,3 @@ npm does not let you reuse a version number. To fix a bad release, publish a new
 | Credential field | `credentials/TornadoApi.credentials.ts` and the nodes that read it |
 | New node file | The `n8n.nodes` list in `package.json` |
 | Trigger event | Event list and filter in `webhook` |
-
-## Known differences with the README
-
-- The README calls an option "Wait for Video". The node shows "Wait for Live".
-- Its storage section uses the legacy names "Configure Bucket" and "Reset to Default".
-- Its error example refers to a Job "Wait" operation, which does not exist.
-- It does not describe bulk creation, metadata, batches, Slack, usage, `paused` or the dashboard URL.
-- Its "What's New" section stops at 1.1.0.
-- After cloning, the folder is `TornadoAPI_N8N`, not `n8n-nodes-tornado-api`.
-
-## Not established by the code
-
-- Which version is published on npm.
-- The minimum n8n version that works.
-- The current limits, prices and defaults of the API.
