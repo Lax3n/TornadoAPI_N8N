@@ -66,7 +66,7 @@ Creates a download job. Returns immediately with a `job_id`.
 | Live Recording | boolean | ❌ | Enable live stream mode |
 | Live From Start | boolean | ❌ | Record from stream beginning |
 | Max Duration | number | ❌ | Max recording duration (seconds) |
-| Wait for Video | boolean | ❌ | Wait for scheduled streams |
+| Wait for Live | boolean | ❌ | Wait for scheduled streams |
 | Enable Progress Webhook | boolean | ❌ | Receive progress updates |
 
 **Output (YouTube):**
@@ -257,11 +257,11 @@ Use n8n's **Wait** and **IF** nodes to poll for job completion:
 ```
 ┌─────────────┐    ┌─────────────┐    ┌─────────────┐    ┌─────────────┐    ┌─────────────┐
 │   Trigger   │ →  │ Tornado API │ →  │    Wait     │ →  │ Tornado API │ →  │     IF      │
-│  (Manual)   │    │ Job:Create  │    │  (5 sec)    │    │ Job:Status  │    │ Completed?  │
+│  (Manual)   │    │ Job:Create  │    │  (5 sec)    │    │ Job:Status  │    │ Finished?   │
 └─────────────┘    └─────────────┘    └─────────────┘    └─────────────┘    └─────────────┘
                          │                                      ▲                  │
                          ▼                                      │                  ▼
-                   { job_id: ... }                         Loop back         { s3_url: ... }
+                   { job_id: ... }                         Loop back         { status, s3_url }
 ```
 
 **Node 1 - Tornado API (Create):**
@@ -278,9 +278,11 @@ Use n8n's **Wait** and **IF** nodes to poll for job completion:
 - Job ID: `{{ $('Tornado API').item.json.job_id }}`
 
 **Node 4 - IF:**
-- Condition: `{{ $json.status }}` equals `Completed`
-- True: Continue to next step
+- Condition: `{{ !['Pending', 'Processing'].includes($json.status) }}` is true
+- True: The job is over. Use `s3_url` if `status` is `Completed`, handle the error otherwise
 - False: Loop back to Wait node
+
+Do not loop until the status is `Completed`: a failed job never reaches it, and the workflow would never stop.
 
 ---
 
@@ -295,7 +297,7 @@ Use n8n's **Wait** and **IF** nodes to poll for job completion:
 
 **Telegram Trigger:** Receives YouTube URL from user
 **Tornado Create:** URL = `{{ $json.message.text }}`
-**Wait + Loop:** Poll every 5 seconds until status = Completed
+**Wait + Loop:** Poll every 5 seconds until the job is over, as in Example 1
 **Telegram Send:** Video URL = `{{ $json.s3_url }}`
 
 ---
@@ -304,8 +306,8 @@ Use n8n's **Wait** and **IF** nodes to poll for job completion:
 
 ```
 ┌─────────────┐    ┌─────────────┐    ┌─────────────┐    ┌─────────────┐
-│   Trigger   │ →  │ Tornado API │ →  │  Split In   │ →  │ Tornado API │
-│             │    │ Job:Create  │    │   Batches   │    │ Job:Status  │
+│   Trigger   │ →  │ Tornado API │ →  │  Split Out  │ →  │ Tornado API │
+│             │    │ Job:Create  │    │             │    │ Job:Status  │
 └─────────────┘    └─────────────┘    └─────────────┘    └─────────────┘
                          │                                      │
                          ▼                                      ▼
@@ -317,13 +319,12 @@ Use n8n's **Wait** and **IF** nodes to poll for job completion:
 - URL: `https://open.spotify.com/show/...`
 - Folder: `my-podcast`
 
-**Split In Batches:**
-- Input: `{{ $json.episode_jobs }}`
-- Batch Size: 10
+**Split Out:** (one item per episode)
+- Fields To Split Out: `episode_jobs`
 
 **Tornado Get Status (with Wait + Loop):**
-- Job ID: `{{ $json }}`
-- Loop until status = Completed
+- Job ID: `{{ $json.episode_jobs ?? $json.id }}` (`id` is the job ID on the next passes)
+- Loop until the job is over, as in Example 1
 
 ---
 
@@ -345,7 +346,7 @@ Use your own S3 bucket (AWS, Cloudflare R2, MinIO):
 
 **Node 1 - Tornado API (Configure Bucket):**
 - Resource: **Storage**
-- Operation: **Configure Bucket**
+- Operation: **Configure Bucket (Legacy)**
 - Provider: Amazon S3 / Cloudflare R2 / MinIO
 - Endpoint URL: `https://s3.us-east-1.amazonaws.com`
 - Bucket Name: `my-videos-bucket`
@@ -404,7 +405,7 @@ If you want to stop using your custom bucket:
 ```
 
 - Resource: **Storage**
-- Operation: **Reset to Default**
+- Operation: **Reset Bucket (Legacy)**
 
 Files will be uploaded to Tornado's default storage again.
 
@@ -418,6 +419,11 @@ Files will be uploaded to Tornado's default storage again.
 | `Processing` | Downloading/encoding | ❌ |
 | `Completed` | Done! | ✅ |
 | `Failed` | Error occurred | ❌ |
+| `Warning` | Content refused (private, geo-blocked, etc.) | ❌ |
+| `Skipped` | Content that cannot be processed | ❌ |
+| `Cancelled`, `CancelledByAdmin` | Stopped before the end | ❌ |
+
+Every status except `Pending` and `Processing` is final.
 
 ## 📍 Processing Steps
 
@@ -438,7 +444,7 @@ Use the **IF** node to handle errors:
 ```
 ┌─────────────┐    ┌─────────────┐    ┌─────────────┐
 │ Tornado API │ →  │     IF      │ →  │   Success   │
-│ Job:Wait    │    │status=Done? │    │   Path      │
+│ Job:Status  │    │status=Done? │    │   Path      │
 └─────────────┘    └─────────────┘    └─────────────┘
                          │
                          ▼ (else)
@@ -461,7 +467,7 @@ Use the **IF** node to handle errors:
 
 ```bash
 git clone https://github.com/Lax3n/TornadoAPI_N8N
-cd n8n-nodes-tornado-api
+cd TornadoAPI_N8N
 npm install
 npm run build
 ```

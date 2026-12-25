@@ -8,6 +8,29 @@ import {
 	NodeOperationError,
 } from 'n8n-workflow';
 
+const NUMBER_OPTIONS = ['video_quality', 'max_duration'];
+
+// An expression can give a number for a text option, or text for a number option:
+// the API refuses both.
+function toApiTypes<T extends object>(options: T): T {
+	return Object.fromEntries(
+		Object.entries(options).map(([name, value]) => {
+			if (!NUMBER_OPTIONS.includes(name)) return [name, typeof value === 'number' ? String(value) : value];
+			if (typeof value !== 'string') return [name, value];
+			if (value.trim() === '') return [name, undefined];
+			return [name, Number.isNaN(Number(value)) ? value : Number(value)];
+		}),
+	) as T;
+}
+
+// The API explains a refusal in JSON, or in plain text when a field has the wrong type.
+function getExplanation(error: unknown): string | undefined {
+	const reply = (error as { response?: { data?: unknown } }).response?.data;
+	if (typeof reply === 'string') return reply && !reply.trimStart().startsWith('<') ? reply : undefined;
+	const { message, error: reason } = (reply ?? {}) as { message?: unknown; error?: unknown };
+	return [message, reason].find((text): text is string => typeof text === 'string' && text !== '');
+}
+
 export class TornadoApi implements INodeType {
 	description: INodeTypeDescription = {
 		displayName: 'Tornado API',
@@ -1209,7 +1232,7 @@ export class TornadoApi implements INodeType {
 				if (resource === 'job') {
 					if (operation === 'create') {
 						const url = this.getNodeParameter('url', i) as string;
-						const additionalOptions = this.getNodeParameter('additionalOptions', i) as {
+						const additionalOptions = toApiTypes(this.getNodeParameter('additionalOptions', i) as {
 							format?: string;
 							video_codec?: string;
 							audio_codec?: string;
@@ -1231,7 +1254,7 @@ export class TornadoApi implements INodeType {
 							wait_for_live?: boolean;
 							paused?: boolean;
 							enable_progress_webhook?: boolean;
-						};
+						});
 
 						const body: Record<string, unknown> = { url };
 
@@ -1364,7 +1387,7 @@ export class TornadoApi implements INodeType {
 						const bulkUrls = this.getNodeParameter('bulkUrls', i) as {
 							urlItems?: Array<{ url: string; filename?: string }>;
 						};
-						const bulkOptions = this.getNodeParameter('bulkOptions', i) as {
+						const bulkOptions = toApiTypes(this.getNodeParameter('bulkOptions', i) as {
 							folder?: string;
 							format?: string;
 							video_codec?: string;
@@ -1382,9 +1405,9 @@ export class TornadoApi implements INodeType {
 							live_from_start?: boolean;
 							max_duration?: number;
 							wait_for_live?: boolean;
-						};
+						});
 
-						const jobs = (bulkUrls.urlItems || []).map((item) => ({
+						const jobs = (bulkUrls.urlItems || []).map(toApiTypes).map((item) => ({
 							url: item.url,
 							filename: item.filename || undefined,
 						}));
@@ -1445,7 +1468,7 @@ export class TornadoApi implements INodeType {
 						responseData = await this.helpers.httpRequest({
 							method: 'PATCH',
 							url: `${baseUrl}/batch/${encodeURIComponent(batchId)}/jobs`,
-							body: { renames: renames.renameItems || [] },
+							body: { renames: (renames.renameItems || []).map(toApiTypes) },
 							json: true,
 							headers: {
 								'x-api-key': credentials.apiKey as string,
@@ -1562,7 +1585,7 @@ export class TornadoApi implements INodeType {
 						const region = this.getNodeParameter('s3Region', i) as string;
 						const access_key = this.getNodeParameter('s3AccessKey', i) as string;
 						const secret_key = this.getNodeParameter('s3SecretKey', i) as string;
-						const opts = this.getNodeParameter('s3Options', i) as { folder_prefix?: string; folder_name?: string };
+						const opts = toApiTypes(this.getNodeParameter('s3Options', i) as { folder_prefix?: string; folder_name?: string });
 						const body: Record<string, unknown> = { endpoint, bucket, region, access_key, secret_key };
 						if (opts.folder_prefix) body.folder_prefix = opts.folder_prefix;
 						if (opts.folder_name) body.base_folder = opts.folder_name;
@@ -1576,7 +1599,7 @@ export class TornadoApi implements INodeType {
 					if (operation === 'configureBlob') {
 						const account_name = this.getNodeParameter('blobAccountName', i) as string;
 						const container = this.getNodeParameter('blobContainer', i) as string;
-						const opts = this.getNodeParameter('blobOptions', i) as { account_key?: string; sas_token?: string; folder_prefix?: string; folder_name?: string };
+						const opts = toApiTypes(this.getNodeParameter('blobOptions', i) as { account_key?: string; sas_token?: string; folder_prefix?: string; folder_name?: string });
 						const body: Record<string, unknown> = { account_name, container };
 						if (opts.account_key) body.account_key = opts.account_key;
 						if (opts.sas_token) body.sas_token = opts.sas_token;
@@ -1593,7 +1616,7 @@ export class TornadoApi implements INodeType {
 						const project_id = this.getNodeParameter('gcsProjectId', i) as string;
 						const bucket = this.getNodeParameter('gcsBucket', i) as string;
 						const service_account_json = this.getNodeParameter('gcsServiceAccountJson', i) as string;
-						const opts = this.getNodeParameter('gcsOptions', i) as { folder_prefix?: string; folder_name?: string };
+						const opts = toApiTypes(this.getNodeParameter('gcsOptions', i) as { folder_prefix?: string; folder_name?: string });
 						const body: Record<string, unknown> = { project_id, bucket, service_account_json };
 						if (opts.folder_prefix) body.folder_prefix = opts.folder_prefix;
 						if (opts.folder_name) body.base_folder = opts.folder_name;
@@ -1609,7 +1632,7 @@ export class TornadoApi implements INodeType {
 						const bucket = this.getNodeParameter('ossBucket', i) as string;
 						const access_key_id = this.getNodeParameter('ossAccessKeyId', i) as string;
 						const access_key_secret = this.getNodeParameter('ossAccessKeySecret', i) as string;
-						const opts = this.getNodeParameter('ossOptions', i) as { folder_prefix?: string; folder_name?: string };
+						const opts = toApiTypes(this.getNodeParameter('ossOptions', i) as { folder_prefix?: string; folder_name?: string });
 						const body: Record<string, unknown> = { endpoint, bucket, access_key_id, access_key_secret };
 						if (opts.folder_prefix) body.folder_prefix = opts.folder_prefix;
 						if (opts.folder_name) body.base_folder = opts.folder_name;
@@ -1665,13 +1688,16 @@ export class TornadoApi implements INodeType {
 
 				returnData.push({ json: responseData, pairedItem: { item: i } });
 			} catch (error) {
+				const description = getExplanation(error);
 				if (this.continueOnFail()) {
-					returnData.push({ json: { error: (error as Error).message }, pairedItem: { item: i } });
+					// Only `error`, alone or with `message`, marks an item as failed for n8n.
+					const json = { error: (error as Error).message, ...(description && { message: description }) };
+					returnData.push({ json, pairedItem: { item: i } });
 					continue;
 				}
 				if (error instanceof NodeOperationError) throw error;
-				const reply = (error as { response?: { data?: { error?: unknown } } }).response?.data;
-				const description = typeof reply?.error === 'string' ? reply.error : undefined;
+				// The request holds the API key and storage secrets, and n8n 1.x can serialize it with the error.
+				delete (error as { config?: unknown }).config;
 				throw new NodeApiError(this.getNode(), error as JsonObject, { itemIndex: i, description });
 			}
 		}

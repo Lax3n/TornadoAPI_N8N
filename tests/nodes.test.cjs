@@ -5,9 +5,9 @@ const { TornadoApiTrigger } = require('../dist/nodes/TornadoApi/TornadoApiTrigge
 
 const NODE = { name: 'Tornado API', type: 'tornadoApi', typeVersion: 1, parameters: {} };
 
-async function execute(values, { baseUrl = 'https://api.example.invalid', reply = async () => ({}) } = {}) {
+async function run(values, { baseUrl = 'https://api.example.invalid', reply = async () => ({}), continueOnFail = false } = {}) {
 	const requests = [];
-	await new TornadoApi().execute.call({
+	const [output] = await new TornadoApi().execute.call({
 		getInputData: () => [{ json: {} }],
 		getCredentials: async () => ({ baseUrl, apiKey: 'fixture' }),
 		getNodeParameter(name) {
@@ -20,9 +20,14 @@ async function execute(values, { baseUrl = 'https://api.example.invalid', reply 
 				return await reply(request);
 			},
 		},
-		continueOnFail: () => false,
+		continueOnFail: () => continueOnFail,
 		getNode: () => NODE,
 	});
+	return { requests, output };
+}
+
+async function execute(values, options) {
+	const { requests } = await run(values, options);
 	assert.equal(requests.length, 1);
 	return requests[0];
 }
@@ -115,4 +120,91 @@ test('an API error keeps its status, its explanation and the failing item', asyn
 			return true;
 		},
 	);
+});
+
+const OPTIONS_FROM_EXPRESSIONS = {
+	clip_start: 0, clip_end: 90, folder: 2026, max_resolution: 1080, video_quality: '23', max_duration: ' 60 ',
+};
+const OPTIONS_FOR_THE_API = {
+	clip_start: '0', clip_end: '90', folder: '2026', max_resolution: '1080', video_quality: 23, max_duration: 60,
+};
+
+test('expression results reach POST /jobs with the types it accepts', async () => {
+	const url = 'https://example.com/video';
+	const { body } = await execute({
+		resource: 'job', operation: 'create', url, additionalOptions: { ...OPTIONS_FROM_EXPRESSIONS, filename: 0 },
+	});
+	assert.deepEqual(body, { url, ...OPTIONS_FOR_THE_API, filename: '0' });
+});
+
+test('expression results reach POST /jobs/bulk with the types it accepts', async () => {
+	const { body } = await execute({
+		resource: 'job', operation: 'createBulk', bulkOptions: OPTIONS_FROM_EXPRESSIONS,
+		bulkUrls: { urlItems: [{ url: 'a', filename: 0 }, { url: 'b', filename: '' }] },
+	});
+	assert.deepEqual(body, {
+		jobs: [{ url: 'a', filename: '0' }, { url: 'b', filename: undefined }],
+		...OPTIONS_FOR_THE_API,
+	});
+});
+
+test('a number given as a batch filename or a folder prefix is sent as text', async () => {
+	const rename = await execute({
+		resource: 'batch', operation: 'renameJobs', batchId: 'b1',
+		renames: { renameItems: [{ job_id: 'j1', filename: 7 }] },
+	});
+	assert.deepEqual(rename.body, { renames: [{ job_id: 'j1', filename: '7' }] });
+	const storage = await execute({
+		resource: 'storage', operation: 'configureBlob', blobAccountName: 'x', blobContainer: 'x',
+		blobOptions: { folder_prefix: 2026 },
+	});
+	assert.equal(storage.body.folder_prefix, '2026');
+});
+
+test('an unusable number is left for the API to refuse, a blank one is not sent', async () => {
+	const values = { resource: 'job', operation: 'create', url: 'x' };
+	const wrong = await execute({ ...values, additionalOptions: { video_quality: 'high' } });
+	assert.equal(wrong.body.video_quality, 'high');
+	const blank = await execute({ ...values, additionalOptions: { video_quality: '', max_duration: ' ' } });
+	assert.deepEqual(blank.body, { url: 'x' });
+});
+
+// The API answers in plain text when a field has the wrong type, in JSON otherwise.
+for (const [status, data, explanation] of [
+	[400, { error: 'URL cannot be empty' }, 'URL cannot be empty'],
+	[403, { error: 'budget_paused', message: 'Monthly budget reached.' }, 'Monthly budget reached.'],
+	[422, 'Failed to deserialize the JSON body', 'Failed to deserialize the JSON body'],
+	[502, '<html>Bad Gateway</html>', undefined],
+]) {
+	const text = `Request failed with status code ${status}`;
+	const reply = async () => {
+		throw Object.assign(new Error(text), { response: { status, data } });
+	};
+	const values = { resource: 'account', operation: 'getUsage' };
+
+	test(`a ${status} answer is explained when the node stops`, async () => {
+		await assert.rejects(run(values, { reply }), (error) => {
+			assert.equal(error.description, explanation ?? text);
+			return true;
+		});
+	});
+
+	test(`a ${status} answer is explained when the workflow continues`, async () => {
+		const { output } = await run(values, { reply, continueOnFail: true });
+		// n8n sends an item to the error output only if it holds `error` alone or with `message`.
+		const json = explanation ? { error: text, message: explanation } : { error: text };
+		assert.deepEqual(output, [{ json, pairedItem: { item: 0 } }]);
+	});
+}
+
+test('the original error no longer holds the request and its secrets', async () => {
+	const failure = Object.assign(new Error('Request failed with status code 400'), {
+		config: { headers: { 'x-api-key': 'sk_private' }, data: '{"secret_key":"private"}' },
+		response: { status: 400, data: { error: 'Invalid bucket' } },
+	});
+	await assert.rejects(
+		run({ resource: 'account', operation: 'getUsage' }, { reply: async () => { throw failure; } }),
+		{ description: 'Invalid bucket' },
+	);
+	assert.doesNotMatch(JSON.stringify(failure), /private/);
 });
