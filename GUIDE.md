@@ -109,9 +109,9 @@ Slack levels are `all`, `errors_only` and `warnings_only`.
 |---|---|
 | `format` | `mp4`, `mkv`, `webm`, `mov` |
 | `max_resolution` | `best`, `2160`, `1440`, `1080`, `720`, `480`, `360` |
-| `video_codec`, `video_quality` | Codec, and quality from 0 to 51 (lower is better) |
+| `video_codec`, `video_quality` | Codec, and quality from 0 to 51 (lower is better). `video_quality` is used only when `video_codec` is set and is not `copy` |
 | `audio_only`, `audio_codec`, `audio_bitrate` | Audio output |
-| `quality_preset` | `highest`, `high`, `medium`, `low`, `lowest`. Overrides `video_quality` |
+| `quality_preset` | `highest`, `high`, `medium`, `low`, `lowest`. **No effect.** The API accepts the value but does not use it |
 | `clip_start`, `clip_end` | Download only one part |
 | `live_recording`, `live_from_start`, `max_duration` | Live streams. `max_duration` limits live recordings only: on-demand videos are delivered, and billed, in full |
 | `wait_for_live` | **No effect.** The API field is `wait_for_video`; the API ignores the name that the node sends |
@@ -165,7 +165,7 @@ For an event that does not match, the node returns `noWebhookResponse: true` and
 | Dashboard operations fail | Expected with an API key: use `getUsage` |
 | Unexpected 404 | Trailing slash in `baseUrl`, or wrong ID |
 | Trigger never runs | Workflow active, production URL used, URL reachable from the internet, event filter (`failed` never passes, see above) |
-| Option has no effect | Its value is empty, off, or `best`; or it is `wait_for_live` or **Folder Name** |
+| Option has no effect | Its value is empty, off, or `best`; or it is `quality_preset`, `wait_for_live` or **Folder Name** |
 
 ## Compatibility
 
