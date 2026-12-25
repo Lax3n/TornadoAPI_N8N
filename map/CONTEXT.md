@@ -6,13 +6,13 @@ ni un déploiement.
 
 ## Univers
 
-Tout est actif. Le dernier commit date du 24 février 2026 : les options du nœud peuvent être en retard sur l'API publique ; comparer avec `TornadoAPI/docs/api-reference/` avant de les présenter comme complètes.
+Tout est actif, sauf les opérations Dashboard, qui échouent toujours. Les options du nœud peuvent être en retard sur l'API publique ; comparer avec `TornadoAPI/docs/api-reference/` avant de les présenter comme complètes.
 
 ## Noms en double
 
 | Nom | Sens 1 | Sens 2 |
 |---|---|---|
-| Dashboard | Ressource du nœud qui lit les statistiques de l'API publique : `nodes/TornadoApi/TornadoApi.node.ts:1495` | Tableau de bord web (`Dashboard-TornadoAPI-Frontend`), sans lien avec ce nœud |
+| Dashboard | Ressource du nœud prévue pour lire le tableau de bord web ; ses six opérations échouent avec un message, car les routes `/dashboard/*` du backend demandent une session et refusent une clé d'API : `nodes/TornadoApi/TornadoApi.node.ts:1470` | Tableau de bord web (`Dashboard-TornadoAPI-Frontend`, routes dans `Dashboard-TornadoAPI-Backend`). Son seul lien avec ce dépôt : ses endpoints peuvent envoyer leurs notifications au déclencheur |
 
 ## Frontières
 

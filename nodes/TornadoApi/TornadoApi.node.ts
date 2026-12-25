@@ -1,4 +1,5 @@
 import {
+	IDataObject,
 	IExecuteFunctions,
 	INodeExecutionData,
 	INodeType,
@@ -8,19 +9,68 @@ import {
 	NodeOperationError,
 } from 'n8n-workflow';
 
-const NUMBER_OPTIONS = ['video_quality', 'max_duration'];
+interface ApiField {
+	type: 'string' | 'number' | 'boolean';
+	/** Name of the field in the API, when it differs from the name of the option. */
+	apiName?: string;
+	/** Value that means "no preference" in the interface. */
+	unset?: string | number;
+}
 
-// An expression can give a number for a text option, or text for a number option:
-// the API refuses both.
-function toApiTypes<T extends object>(options: T): T {
-	return Object.fromEntries(
-		Object.entries(options).map(([name, value]) => {
-			if (!NUMBER_OPTIONS.includes(name)) return [name, typeof value === 'number' ? String(value) : value];
-			if (typeof value !== 'string') return [name, value];
-			if (value.trim() === '') return [name, undefined];
-			return [name, Number.isNaN(Number(value)) ? value : Number(value)];
-		}),
-	) as T;
+const JOB_OPTIONS: Record<string, ApiField> = {
+	format: { type: 'string' },
+	video_codec: { type: 'string' },
+	audio_codec: { type: 'string' },
+	audio_bitrate: { type: 'string' },
+	video_quality: { type: 'number' },
+	filename: { type: 'string' },
+	folder: { type: 'string' },
+	webhook_url: { type: 'string' },
+	audio_only: { type: 'boolean' },
+	download_subtitles: { type: 'boolean' },
+	download_thumbnail: { type: 'boolean' },
+	quality_preset: { type: 'string' },
+	max_resolution: { type: 'string', unset: 'best' },
+	clip_start: { type: 'string' },
+	clip_end: { type: 'string' },
+	live_recording: { type: 'boolean' },
+	live_from_start: { type: 'boolean' },
+	max_duration: { type: 'number', unset: 0 },
+	wait_for_live: { type: 'boolean', apiName: 'wait_for_video' },
+	paused: { type: 'boolean' },
+	enable_progress_webhook: { type: 'boolean' },
+};
+
+const STORAGE_OPTIONS: Record<string, ApiField> = {
+	account_key: { type: 'string' },
+	sas_token: { type: 'string' },
+	folder_prefix: { type: 'string' },
+	folder_name: { type: 'string', apiName: 'base_folder' },
+};
+
+// An expression can give a number for a text field, or text for a number or a checkbox:
+// the API refuses both. What cannot be converted is left for the API to refuse.
+function toApiValue(type: ApiField['type'], value: unknown): unknown {
+	if (typeof value === 'number') {
+		// JSON turns NaN into null, which the API reads as "not set".
+		return type === 'string' || (type === 'number' && !Number.isFinite(value)) ? String(value) : value;
+	}
+	if (typeof value !== 'string' || type === 'string') return value;
+	const text = value.trim().toLowerCase();
+	if (text === '') return undefined;
+	if (type === 'number') return Number.isFinite(Number(text)) ? Number(text) : value;
+	return text === 'true' || text === 'false' ? text === 'true' : value;
+}
+
+function toApiFields(fields: Record<string, ApiField>, options: IDataObject): Record<string, unknown> {
+	const body: Record<string, unknown> = {};
+	for (const [name, { type, apiName = name, unset }] of Object.entries(fields)) {
+		const value = toApiValue(type, options[name]);
+		// For a number, 0 and false are not blank: they are sent, or refused by the API.
+		const isBlank = type === 'number' ? value === undefined || value === null : !value;
+		if (!isBlank && value !== unset) body[apiName] = value;
+	}
+	return body;
 }
 
 // The API explains a refusal in JSON, or in plain text when a field has the wrong type.
@@ -794,37 +844,37 @@ export class TornadoApi implements INodeType {
 					{
 						name: 'Get Batches',
 						value: 'getBatches',
-						description: 'Get list of batch operations',
+						description: '[Unavailable] Does not work with an API key. Use Batch: Get Status.',
 						action: 'Get dashboard batches',
 					},
 					{
 						name: 'Get Billing',
 						value: 'getBilling',
-						description: 'Get current billing period usage from Stripe',
+						description: '[Unavailable] Does not work with an API key. See Account: Get Usage.',
 						action: 'Get billing info',
 					},
 					{
 						name: 'Get Cluster Stats',
 						value: 'getCluster',
-						description: 'Get real-time cluster activity statistics',
+						description: '[Unavailable] Does not work with an API key. See Account: Get Usage.',
 						action: 'Get cluster stats',
 					},
 					{
 						name: 'Get Daily Stats',
 						value: 'getDaily',
-						description: 'Get daily job statistics for the last 7 days',
+						description: '[Unavailable] Does not work with an API key. See Account: Get Usage.',
 						action: 'Get daily stats',
 					},
 					{
 						name: 'Get Jobs',
 						value: 'getJobs',
-						description: 'Get paginated list of jobs for the dashboard',
+						description: '[Unavailable] Does not work with an API key. Use Job: List.',
 						action: 'Get dashboard jobs',
 					},
 					{
 						name: 'Get Stats',
 						value: 'getStats',
-						description: 'Get aggregated statistics for your API key',
+						description: '[Unavailable] Does not work with an API key. See Account: Get Usage.',
 						action: 'Get dashboard stats',
 					},
 				],
@@ -1232,54 +1282,8 @@ export class TornadoApi implements INodeType {
 				if (resource === 'job') {
 					if (operation === 'create') {
 						const url = this.getNodeParameter('url', i) as string;
-						const additionalOptions = toApiTypes(this.getNodeParameter('additionalOptions', i) as {
-							format?: string;
-							video_codec?: string;
-							audio_codec?: string;
-							audio_bitrate?: string;
-							video_quality?: number;
-							filename?: string;
-							folder?: string;
-							webhook_url?: string;
-							audio_only?: boolean;
-							download_subtitles?: boolean;
-							download_thumbnail?: boolean;
-							quality_preset?: string;
-							max_resolution?: string;
-							clip_start?: string;
-							clip_end?: string;
-							live_recording?: boolean;
-							live_from_start?: boolean;
-							max_duration?: number;
-							wait_for_live?: boolean;
-							paused?: boolean;
-							enable_progress_webhook?: boolean;
-						});
-
-						const body: Record<string, unknown> = { url };
-
-						// Add optional fields
-						if (additionalOptions.format) body.format = additionalOptions.format;
-						if (additionalOptions.video_codec) body.video_codec = additionalOptions.video_codec;
-						if (additionalOptions.audio_codec) body.audio_codec = additionalOptions.audio_codec;
-						if (additionalOptions.audio_bitrate) body.audio_bitrate = additionalOptions.audio_bitrate;
-						if (additionalOptions.video_quality !== undefined) body.video_quality = additionalOptions.video_quality;
-						if (additionalOptions.filename) body.filename = additionalOptions.filename;
-						if (additionalOptions.folder) body.folder = additionalOptions.folder;
-						if (additionalOptions.webhook_url) body.webhook_url = additionalOptions.webhook_url;
-						if (additionalOptions.audio_only) body.audio_only = additionalOptions.audio_only;
-						if (additionalOptions.download_subtitles) body.download_subtitles = additionalOptions.download_subtitles;
-						if (additionalOptions.download_thumbnail) body.download_thumbnail = additionalOptions.download_thumbnail;
-						if (additionalOptions.quality_preset) body.quality_preset = additionalOptions.quality_preset;
-						if (additionalOptions.max_resolution && additionalOptions.max_resolution !== 'best') body.max_resolution = additionalOptions.max_resolution;
-						if (additionalOptions.clip_start) body.clip_start = additionalOptions.clip_start;
-						if (additionalOptions.clip_end) body.clip_end = additionalOptions.clip_end;
-						if (additionalOptions.live_recording) body.live_recording = additionalOptions.live_recording;
-						if (additionalOptions.live_from_start) body.live_from_start = additionalOptions.live_from_start;
-						if (additionalOptions.max_duration && additionalOptions.max_duration > 0) body.max_duration = additionalOptions.max_duration;
-						if (additionalOptions.wait_for_live) body.wait_for_video = additionalOptions.wait_for_live;
-						if (additionalOptions.paused) body.paused = additionalOptions.paused;
-						if (additionalOptions.enable_progress_webhook) body.enable_progress_webhook = additionalOptions.enable_progress_webhook;
+						const options = this.getNodeParameter('additionalOptions', i) as IDataObject;
+						const body = { url, ...toApiFields(JOB_OPTIONS, options) };
 
 						responseData = await this.helpers.httpRequest({
 							method: 'POST',
@@ -1387,49 +1391,13 @@ export class TornadoApi implements INodeType {
 						const bulkUrls = this.getNodeParameter('bulkUrls', i) as {
 							urlItems?: Array<{ url: string; filename?: string }>;
 						};
-						const bulkOptions = toApiTypes(this.getNodeParameter('bulkOptions', i) as {
-							folder?: string;
-							format?: string;
-							video_codec?: string;
-							audio_codec?: string;
-							audio_bitrate?: string;
-							video_quality?: number;
-							audio_only?: boolean;
-							download_subtitles?: boolean;
-							download_thumbnail?: boolean;
-							quality_preset?: string;
-							max_resolution?: string;
-							clip_start?: string;
-							clip_end?: string;
-							live_recording?: boolean;
-							live_from_start?: boolean;
-							max_duration?: number;
-							wait_for_live?: boolean;
-						});
-
-						const jobs = (bulkUrls.urlItems || []).map(toApiTypes).map((item) => ({
-							url: item.url,
-							filename: item.filename || undefined,
+						const options = this.getNodeParameter('bulkOptions', i) as IDataObject;
+						const { folder, ...shared } = toApiFields(JOB_OPTIONS, options);
+						const jobs = (bulkUrls.urlItems || []).map(({ url, filename }) => ({
+							url: toApiValue('string', url),
+							filename: toApiValue('string', filename) || undefined,
 						}));
-
-						const body: Record<string, unknown> = { jobs };
-						if (bulkOptions.folder) body.folder = bulkOptions.folder;
-						if (bulkOptions.format) body.format = bulkOptions.format;
-						if (bulkOptions.video_codec) body.video_codec = bulkOptions.video_codec;
-						if (bulkOptions.audio_codec) body.audio_codec = bulkOptions.audio_codec;
-						if (bulkOptions.audio_bitrate) body.audio_bitrate = bulkOptions.audio_bitrate;
-						if (bulkOptions.video_quality !== undefined) body.video_quality = bulkOptions.video_quality;
-						if (bulkOptions.audio_only) body.audio_only = bulkOptions.audio_only;
-						if (bulkOptions.download_subtitles) body.download_subtitles = bulkOptions.download_subtitles;
-						if (bulkOptions.download_thumbnail) body.download_thumbnail = bulkOptions.download_thumbnail;
-						if (bulkOptions.quality_preset) body.quality_preset = bulkOptions.quality_preset;
-						if (bulkOptions.max_resolution && bulkOptions.max_resolution !== 'best') body.max_resolution = bulkOptions.max_resolution;
-						if (bulkOptions.clip_start) body.clip_start = bulkOptions.clip_start;
-						if (bulkOptions.clip_end) body.clip_end = bulkOptions.clip_end;
-						if (bulkOptions.live_recording) body.live_recording = bulkOptions.live_recording;
-						if (bulkOptions.live_from_start) body.live_from_start = bulkOptions.live_from_start;
-						if (bulkOptions.max_duration && bulkOptions.max_duration > 0) body.max_duration = bulkOptions.max_duration;
-						if (bulkOptions.wait_for_live) body.wait_for_video = bulkOptions.wait_for_live;
+						const body = { jobs, folder, ...shared };
 
 						responseData = await this.helpers.httpRequest({
 							method: 'POST',
@@ -1465,10 +1433,17 @@ export class TornadoApi implements INodeType {
 							renameItems?: Array<{ job_id: string; filename: string }>;
 						};
 
+						const body = {
+							renames: (renames.renameItems || []).map(({ job_id, filename }) => ({
+								job_id: toApiValue('string', job_id),
+								filename: toApiValue('string', filename),
+							})),
+						};
+
 						responseData = await this.helpers.httpRequest({
 							method: 'PATCH',
 							url: `${baseUrl}/batch/${encodeURIComponent(batchId)}/jobs`,
-							body: { renames: (renames.renameItems || []).map(toApiTypes) },
+							body,
 							json: true,
 							headers: {
 								'x-api-key': credentials.apiKey as string,
@@ -1493,88 +1468,11 @@ export class TornadoApi implements INodeType {
 
 				// ==================== DASHBOARD ====================
 				if (resource === 'dashboard') {
-					const dashboardBaseUrl = (credentials.dashboardBaseUrl as string || '').replace(/\/$/, '');
-					if (!dashboardBaseUrl) {
-						throw new NodeOperationError(this.getNode(), 'Dashboard Base URL is not configured. Please set the Dashboard Base URL in your Tornado API credentials to use Dashboard operations.');
-					}
-
-					if (operation === 'getStats') {
-						responseData = await this.helpers.httpRequest({
-							method: 'GET',
-							url: `${dashboardBaseUrl}/dashboard/stats`,
-							json: true,
-							headers: {
-								'x-api-key': credentials.apiKey as string,
-							},
-						});
-					}
-
-					if (operation === 'getBatches') {
-						responseData = await this.helpers.httpRequest({
-							method: 'GET',
-							url: `${dashboardBaseUrl}/dashboard/batches`,
-							json: true,
-							headers: {
-								'x-api-key': credentials.apiKey as string,
-							},
-						});
-					}
-
-					if (operation === 'getDaily') {
-						responseData = await this.helpers.httpRequest({
-							method: 'GET',
-							url: `${dashboardBaseUrl}/dashboard/daily`,
-							json: true,
-							headers: {
-								'x-api-key': credentials.apiKey as string,
-							},
-						});
-					}
-
-					if (operation === 'getCluster') {
-						responseData = await this.helpers.httpRequest({
-							method: 'GET',
-							url: `${dashboardBaseUrl}/dashboard/cluster`,
-							json: true,
-							headers: {
-								'x-api-key': credentials.apiKey as string,
-							},
-						});
-					}
-
-					if (operation === 'getBilling') {
-						responseData = await this.helpers.httpRequest({
-							method: 'GET',
-							url: `${dashboardBaseUrl}/dashboard/billing`,
-							json: true,
-							headers: {
-								'x-api-key': credentials.apiKey as string,
-							},
-						});
-					}
-
-					if (operation === 'getJobs') {
-						const options = this.getNodeParameter('dashboardJobsOptions', i) as {
-							limit?: number;
-							offset?: number;
-							status?: string;
-						};
-
-						const qs: Record<string, string | number> = {};
-						if (options.limit) qs.limit = options.limit;
-						if (options.offset) qs.offset = options.offset;
-						if (options.status) qs.status = options.status;
-
-						responseData = await this.helpers.httpRequest({
-							method: 'GET',
-							url: `${dashboardBaseUrl}/dashboard/jobs`,
-							qs,
-							json: true,
-							headers: {
-								'x-api-key': credentials.apiKey as string,
-							},
-						});
-					}
+					throw new NodeOperationError(
+						this.getNode(),
+						'Dashboard operations do not work with an API key: the dashboard only answers a signed-in user. Use "Account: Get Usage", "Job: List" or "Batch: Get Status" instead.',
+						{ itemIndex: i },
+					);
 				}
 
 				// ==================== STORAGE ====================
@@ -1585,10 +1483,8 @@ export class TornadoApi implements INodeType {
 						const region = this.getNodeParameter('s3Region', i) as string;
 						const access_key = this.getNodeParameter('s3AccessKey', i) as string;
 						const secret_key = this.getNodeParameter('s3SecretKey', i) as string;
-						const opts = toApiTypes(this.getNodeParameter('s3Options', i) as { folder_prefix?: string; folder_name?: string });
-						const body: Record<string, unknown> = { endpoint, bucket, region, access_key, secret_key };
-						if (opts.folder_prefix) body.folder_prefix = opts.folder_prefix;
-						if (opts.folder_name) body.base_folder = opts.folder_name;
+						const options = this.getNodeParameter('s3Options', i) as IDataObject;
+						const body = { endpoint, bucket, region, access_key, secret_key, ...toApiFields(STORAGE_OPTIONS, options) };
 						responseData = await this.helpers.httpRequest({ method: 'POST', url: `${baseUrl}/user/s3`, body, json: true, headers: { 'x-api-key': credentials.apiKey as string, 'Content-Type': 'application/json' } });
 					}
 
@@ -1599,12 +1495,8 @@ export class TornadoApi implements INodeType {
 					if (operation === 'configureBlob') {
 						const account_name = this.getNodeParameter('blobAccountName', i) as string;
 						const container = this.getNodeParameter('blobContainer', i) as string;
-						const opts = toApiTypes(this.getNodeParameter('blobOptions', i) as { account_key?: string; sas_token?: string; folder_prefix?: string; folder_name?: string });
-						const body: Record<string, unknown> = { account_name, container };
-						if (opts.account_key) body.account_key = opts.account_key;
-						if (opts.sas_token) body.sas_token = opts.sas_token;
-						if (opts.folder_prefix) body.folder_prefix = opts.folder_prefix;
-						if (opts.folder_name) body.base_folder = opts.folder_name;
+						const options = this.getNodeParameter('blobOptions', i) as IDataObject;
+						const body = { account_name, container, ...toApiFields(STORAGE_OPTIONS, options) };
 						responseData = await this.helpers.httpRequest({ method: 'POST', url: `${baseUrl}/user/blob`, body, json: true, headers: { 'x-api-key': credentials.apiKey as string, 'Content-Type': 'application/json' } });
 					}
 
@@ -1616,10 +1508,8 @@ export class TornadoApi implements INodeType {
 						const project_id = this.getNodeParameter('gcsProjectId', i) as string;
 						const bucket = this.getNodeParameter('gcsBucket', i) as string;
 						const service_account_json = this.getNodeParameter('gcsServiceAccountJson', i) as string;
-						const opts = toApiTypes(this.getNodeParameter('gcsOptions', i) as { folder_prefix?: string; folder_name?: string });
-						const body: Record<string, unknown> = { project_id, bucket, service_account_json };
-						if (opts.folder_prefix) body.folder_prefix = opts.folder_prefix;
-						if (opts.folder_name) body.base_folder = opts.folder_name;
+						const options = this.getNodeParameter('gcsOptions', i) as IDataObject;
+						const body = { project_id, bucket, service_account_json, ...toApiFields(STORAGE_OPTIONS, options) };
 						responseData = await this.helpers.httpRequest({ method: 'POST', url: `${baseUrl}/user/gcs`, body, json: true, headers: { 'x-api-key': credentials.apiKey as string, 'Content-Type': 'application/json' } });
 					}
 
@@ -1632,10 +1522,8 @@ export class TornadoApi implements INodeType {
 						const bucket = this.getNodeParameter('ossBucket', i) as string;
 						const access_key_id = this.getNodeParameter('ossAccessKeyId', i) as string;
 						const access_key_secret = this.getNodeParameter('ossAccessKeySecret', i) as string;
-						const opts = toApiTypes(this.getNodeParameter('ossOptions', i) as { folder_prefix?: string; folder_name?: string });
-						const body: Record<string, unknown> = { endpoint, bucket, access_key_id, access_key_secret };
-						if (opts.folder_prefix) body.folder_prefix = opts.folder_prefix;
-						if (opts.folder_name) body.base_folder = opts.folder_name;
+						const options = this.getNodeParameter('ossOptions', i) as IDataObject;
+						const body = { endpoint, bucket, access_key_id, access_key_secret, ...toApiFields(STORAGE_OPTIONS, options) };
 						responseData = await this.helpers.httpRequest({ method: 'POST', url: `${baseUrl}/user/oss`, body, json: true, headers: { 'x-api-key': credentials.apiKey as string, 'Content-Type': 'application/json' } });
 					}
 

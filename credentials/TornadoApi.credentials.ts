@@ -32,7 +32,7 @@ export class TornadoApi implements ICredentialType {
 			name: 'dashboardBaseUrl',
 			type: 'string',
 			default: 'https://dash.tornadoapi.io',
-			description: 'The base URL of the Tornado Dashboard backend (required for Dashboard operations)',
+			description: 'No longer used: Dashboard operations do not work with an API key',
 		},
 	];
 

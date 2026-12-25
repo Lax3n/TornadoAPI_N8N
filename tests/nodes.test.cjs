@@ -1,7 +1,14 @@
 const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
 const test = require('node:test');
 const { TornadoApi } = require('../dist/nodes/TornadoApi/TornadoApi.node.js');
 const { TornadoApiTrigger } = require('../dist/nodes/TornadoApi/TornadoApiTrigger.node.js');
+
+const read = (name) => readFileSync(join(__dirname, '..', name), 'utf8');
+const { properties } = new TornadoApi().description;
+const findProperty = (name, resource) =>
+	properties.find((p) => p.name === name && (!resource || p.displayOptions.show.resource.includes(resource)));
 
 const NODE = { name: 'Tornado API', type: 'tornadoApi', typeVersion: 1, parameters: {} };
 
@@ -34,40 +41,90 @@ async function execute(values, options) {
 
 async function receive(body, event, options = {}) {
 	const values = { event, options };
-	return await new TornadoApiTrigger().webhook.call({
+	const answer = {};
+	const result = await new TornadoApiTrigger().webhook.call({
 		getBodyData: () => body,
 		getNodeParameter: (name) => values[name],
+		getResponseObject: () => ({
+			status(code) {
+				answer.status = code;
+				return this;
+			},
+			json(content) {
+				answer.content = content;
+			},
+		}),
 	});
+	return { ...result, ...answer };
 }
 
-for (const [event, types] of Object.entries({
-	all: ['job_completed', 'job_failed', 'job_warning', 'job_skipped', 'batch_completed', 'progress'],
+const TYPES = [
+	'job_processing', 'progress', 'alert_retry_failure', 'job_completed', 'job_failed', 'job_warning', 'job_skipped',
+	'batch_completed', 'type_added_later',
+];
+const TYPES_BY_EVENT = {
+	all: TYPES,
+	batch_completed: ['batch_completed'],
 	completed: ['job_completed'],
 	failed: ['job_failed', 'job_warning'],
-	batch_completed: ['batch_completed'],
+	skipped: ['job_skipped'],
 	progress: ['progress'],
-})) {
-	test(`trigger "${event}" starts on ${types.join(', ')} only`, async () => {
-		for (const type of ['job_completed', 'job_failed', 'job_warning', 'job_skipped', 'batch_completed', 'progress']) {
+};
+
+for (const { value: event } of new TornadoApiTrigger().description.properties.find((p) => p.name === 'event').options) {
+	test(`trigger "${event}" starts on its own notifications only`, async () => {
+		for (const type of TYPES) {
 			const body = { type, job_id: 'j1' };
 			// `{}` answers 200 without starting the workflow; noWebhookResponse would
 			// leave the API without an answer.
 			assert.deepEqual(
 				await receive(body, event),
-				types.includes(type) ? { workflowData: [[{ json: body }]] } : {},
+				TYPES_BY_EVENT[event].includes(type) ? { workflowData: [[{ json: body }]] } : {},
 				type,
 			);
 		}
 	});
 }
 
+for (const [name, type, data, events] of [
+	['job.completed', 'job_completed', { job_id: 'j1', status: 'completed', s3_url: 'https://x' }, ['all', 'completed']],
+	['job.failed', 'job_failed', { job_id: 'j1', status: 'warning', error: 'Private video' }, ['all', 'failed']],
+	['job.warning', 'job_warning', { job_id: 'j1', status: 'warning' }, ['all', 'failed']],
+	['batch.completed', 'batch_completed', { batch_id: 'b1', status: 'completed' }, ['all', 'batch_completed']],
+	// Refusing a budget event would make the dashboard send it again at every budget check.
+	['budget.cap_reached', 'budget_cap_reached', { org_id: 'o1', paused: true }, ['all']],
+]) {
+	test(`the dashboard event ${name} is read like ${type}`, async () => {
+		const body = { event: name, at: '2026-12-25T00:00:00+00:00', delivery_id: 'whd_1', data };
+		for (const event of Object.keys(TYPES_BY_EVENT)) {
+			assert.deepEqual(
+				await receive(body, event),
+				events.includes(event) ? { workflowData: [[{ json: { ...data, ...body, type } }]] } : {},
+				event,
+			);
+		}
+	});
+}
+
+test('a body that is not a Tornado notification is refused, not acknowledged', async () => {
+	for (const body of [{}, { job_id: 'j1' }, { event: 'job.completed' }, { event: 'job.completed', data: null }]) {
+		for (const event of Object.keys(TYPES_BY_EVENT)) {
+			const { status, noWebhookResponse, workflowData } = await receive(body, event);
+			assert.deepEqual([status, noWebhookResponse, workflowData], [400, true, undefined], event);
+		}
+	}
+});
+
 test('trigger filters answer without starting the workflow', async () => {
-	const job = { type: 'job_completed', job_id: 'j1' };
-	assert.deepEqual(await receive(job, 'all', { jobId: 'j2' }), {});
-	assert.ok((await receive(job, 'all', { jobId: 'j1' })).workflowData);
-	const batch = { type: 'batch_completed', batch_id: 'b1' };
-	assert.deepEqual(await receive(batch, 'all', { batchId: 'b2' }), {});
-	assert.ok((await receive(batch, 'all', { batchId: 'b1' })).workflowData);
+	for (const job of [
+		{ type: 'job_completed', job_id: 'j1', batch_id: 'b1' },
+		{ type: 'batch_completed', job_id: 'j1', batch_id: 'b1' },
+		{ event: 'job.completed', data: { job_id: 'j1', batch_id: 'b1' } },
+	]) {
+		assert.deepEqual(await receive(job, 'all', { jobId: 'j2' }), {});
+		assert.deepEqual(await receive(job, 'all', { batchId: 'b2' }), {});
+		assert.ok((await receive(job, 'all', { jobId: 'j1', batchId: 'b1' })).workflowData);
+	}
 });
 
 test('the scheduled stream option reaches the API', async () => {
@@ -99,12 +156,27 @@ for (const [operation, options, fields] of [
 	});
 }
 
-test('URLs survive a trailing slash and an unusual ID', async () => {
-	const { url } = await execute(
-		{ resource: 'job', operation: 'getStatus', jobId: 'a/b?c' },
-		{ baseUrl: 'https://api.example.invalid/' },
-	);
-	assert.equal(url, 'https://api.example.invalid/jobs/a%2Fb%3Fc');
+const takesId = (name) => findProperty(name).displayOptions.show.operation;
+for (const [resource, idName, path] of [['job', 'jobId', '/jobs/'], ['batch', 'batchId', '/batch/']]) {
+	for (const operation of takesId(idName)) {
+		test(`${resource} ${operation} survives a trailing slash and an unusual ID`, async () => {
+			const { url } = await execute(
+				{ resource, operation, [idName]: 'a/b?c', renames: {} },
+				{ baseUrl: 'https://api.example.invalid/' },
+			);
+			assert.ok(`${url}/`.startsWith(`https://api.example.invalid${path}a%2Fb%3Fc/`), url);
+		});
+	}
+}
+
+test('every status filter reaches the API', async () => {
+	const { options } = findProperty('listOptions').options.find((option) => option.name === 'status');
+	const documented = ['', 'cancelled', 'completed', 'failed', 'pending', 'processing', 'skipped', 'warning'];
+	assert.deepEqual(options.map(({ value }) => value).sort(), documented);
+	for (const { value: status } of options) {
+		const { qs } = await execute({ resource: 'job', operation: 'list', listOptions: { status } });
+		assert.deepEqual(qs, status ? { status } : {});
+	}
 });
 
 test('an API error keeps its status, its explanation and the failing item', async () => {
@@ -207,4 +279,79 @@ test('the original error no longer holds the request and its secrets', async () 
 		{ description: 'Invalid bucket' },
 	);
 	assert.doesNotMatch(JSON.stringify(failure), /private/);
+});
+
+const URL_ITEMS = { url: 'x', bulkUrls: { urlItems: [{ url: 'x' }] } };
+const send = async (operation, collection, options) => {
+	const { body } = await execute({ resource: 'job', operation, ...URL_ITEMS, [collection]: options });
+	const { url, jobs, ...sent } = JSON.parse(JSON.stringify(body));
+	return sent;
+};
+
+for (const [operation, collection] of [['create', 'additionalOptions'], ['createBulk', 'bulkOptions']]) {
+	test(`${operation} sends every option of its list, from the interface or from an expression`, async () => {
+		for (const { name, type } of findProperty(collection).options) {
+			const apiName = name === 'wait_for_live' ? 'wait_for_video' : name;
+			const [value, written] = { boolean: [true, 'true'], number: [40, ' 40 '] }[type] ?? ['720', 720];
+			assert.deepEqual(await send(operation, collection, { [name]: value }), { [apiName]: value });
+			assert.deepEqual(await send(operation, collection, { [name]: written }), { [apiName]: value });
+		}
+	});
+
+	test(`${operation} never drops a value it cannot read`, async () => {
+		for (const [given, sent] of [
+			[{ live_recording: true, max_duration: '2h' }],
+			[{ live_recording: true, max_duration: '01:00:00' }],
+			[{ max_duration: -5 }],
+			[{ max_duration: 'Infinity' }],
+			// JSON has no NaN: it would become null, which means "no limit" for the API.
+			[{ max_duration: NaN }, { max_duration: 'NaN' }],
+			[{ audio_only: 'yes' }],
+		]) {
+			assert.deepEqual(await send(operation, collection, given), sent ?? given);
+		}
+	});
+
+	test(`${operation} reads "false" as an unchecked box and sends no blank option`, async () => {
+		assert.deepEqual(await send(operation, collection, { audio_only: 'false', live_recording: 'False' }), {});
+		const blank = { audio_only: '', folder: '', max_duration: 0, max_resolution: 'best', video_quality: null };
+		assert.deepEqual(await send(operation, collection, blank), {});
+	});
+}
+
+test('dashboard operations explain why they fail instead of calling the dashboard', async () => {
+	const operations = findProperty('operation', 'dashboard').options.map(({ value }) => value);
+	assert.deepEqual(operations.sort(), ['getBatches', 'getBilling', 'getCluster', 'getDaily', 'getJobs', 'getStats']);
+	for (const operation of operations) {
+		const reply = async () => assert.fail('no request expected');
+		await assert.rejects(run({ resource: 'dashboard', operation }, { reply }), (error) => {
+			assert.equal(error.name, 'NodeOperationError');
+			assert.match(error.message, /API key.*Get Usage/);
+			assert.equal(error.context.itemIndex, 0);
+			return true;
+		});
+	}
+});
+
+test('the README only names operations that the node has and still recommends', () => {
+	const resources = findProperty('resource').options;
+	const names = resources.map(({ name }) => name).join('|');
+	const cited = [
+		...read('README.md').replaceAll('*', '').matchAll(new RegExp(`(${names}) → ([A-Z]\\w*(?: [A-Z]\\w*)*)`, 'g')),
+		...read('README.md').replaceAll('*', '').matchAll(/Resource: (.+)\n- Operation: (.+)/g),
+	];
+	assert.ok(cited.length > 5);
+	for (const [text, resource, operation] of cited) {
+		const { value } = resources.find(({ name }) => name === resource);
+		const found = findProperty('operation', value).options.find(({ name }) => name === operation);
+		assert.ok(found, `${text} does not exist`);
+		assert.doesNotMatch(found.description, /^\[/, text);
+	}
+});
+
+test('the package, its lock file and the changelog give the same version', () => {
+	const { version } = JSON.parse(read('package.json'));
+	const lock = JSON.parse(read('package-lock.json'));
+	assert.deepEqual([lock.version, lock.packages[''].version], [version, version]);
+	assert.equal(read('CHANGELOG.md').match(/^## (\S+)/m)[1], version);
 });
