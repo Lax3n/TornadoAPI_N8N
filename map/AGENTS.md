@@ -20,12 +20,12 @@ Relevés sur `main` le 2026-12-05. Univers : `live` actif, `leftover` résiduel,
 |---|---|---|---|
 | credential | Clé `x-api-key` et URL de base (défaut `https://api.tornadoapi.io`) | live | `credentials/TornadoApi.credentials.ts:8`, `:27`, `:43` |
 | node-resource | Ressources Account, Batch, Dashboard, Job, Notification, Storage | live | `nodes/TornadoApi/TornadoApi.node.ts:35` |
-| job-operation | Create, Create Bulk, Get Status, List, Retry, Cancel, Delete File, Get Metadata | live | `nodes/TornadoApi/TornadoApi.node.ts:70`, `:1207` |
+| job-operation | Create, Create Bulk, Get Status, List, Retry, Cancel, Delete File, Get Metadata | live | `nodes/TornadoApi/TornadoApi.node.ts:70`, `:1209` |
 | job-options | Options avancées d'un job (débit audio, découpe, résolution, live) | live | `nodes/TornadoApi/TornadoApi.node.ts:149` |
-| batch-operation | Lots | live | `nodes/TornadoApi/TornadoApi.node.ts:1423` |
-| dashboard-operation | Statistiques, usage, facturation | live | `nodes/TornadoApi/TornadoApi.node.ts:1470` |
-| storage-operation | Destination de stockage | live | `nodes/TornadoApi/TornadoApi.node.ts:1556` |
-| webhook-trigger | Déclencheur sur `completed`, `batch_completed`, `progress`, filtre `job_id` | live | `nodes/TornadoApi/TornadoApiTrigger.node.ts:9`, `:110` |
+| batch-operation | Lots | live | `nodes/TornadoApi/TornadoApi.node.ts:1425` |
+| dashboard-operation | Statistiques, usage, facturation | live | `nodes/TornadoApi/TornadoApi.node.ts:1472` |
+| storage-operation | Destination de stockage | live | `nodes/TornadoApi/TornadoApi.node.ts:1558` |
+| webhook-trigger | Déclencheur sur `completed`, `batch_completed`, `progress`, filtre `job_id` | live | `nodes/TornadoApi/TornadoApiTrigger.node.ts:17`, `:118` |
 | package | Paquet npm, version, build | live | `package.json`, `index.ts` |
 | local-n8n | n8n local avec le nœud monté | live | `docker-compose.yml`, `Dockerfile` |
 

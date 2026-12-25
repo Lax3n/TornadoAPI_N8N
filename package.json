@@ -34,7 +34,7 @@
     "format": "prettier nodes credentials --write",
     "lint": "n8n-node lint",
     "lintfix": "n8n-node lint --fix",
-    "test": "n8n-node lint",
+    "test": "npm run lint && npm run build && node --test tests/*.test.cjs",
     "prepublishOnly": "npm run build"
   },
   "files": [

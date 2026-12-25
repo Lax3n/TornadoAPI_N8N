@@ -177,7 +177,7 @@ Listen for Tornado events in real-time.
 | Event | Description |
 |-------|-------------|
 | Job Completed | When a job finishes successfully |
-| Job Failed | When a job fails |
+| Job Failed | When a job fails or its content is refused |
 | Batch Completed | When all episodes in a batch are done |
 | Progress Update | Real-time progress (downloading, muxing, uploading) |
 | Any Event | Trigger on all events |

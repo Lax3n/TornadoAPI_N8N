@@ -12,7 +12,7 @@ Tout est actif. Le dernier commit date du 24 février 2026 : les options du nœu
 
 | Nom | Sens 1 | Sens 2 |
 |---|---|---|
-| Dashboard | Ressource du nœud qui lit les statistiques de l'API publique : `nodes/TornadoApi/TornadoApi.node.ts:1470` | Tableau de bord web (`Dashboard-TornadoAPI-Frontend`), sans lien avec ce nœud |
+| Dashboard | Ressource du nœud qui lit les statistiques de l'API publique : `nodes/TornadoApi/TornadoApi.node.ts:1472` | Tableau de bord web (`Dashboard-TornadoAPI-Frontend`), sans lien avec ce nœud |
 
 ## Frontières
 

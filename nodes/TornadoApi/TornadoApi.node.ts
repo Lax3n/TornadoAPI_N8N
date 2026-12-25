@@ -410,10 +410,12 @@ export class TornadoApi implements INodeType {
 						type: 'options',
 						options: [
 							{ name: 'All', value: '' },
+							{ name: 'Cancelled', value: 'cancelled' },
 							{ name: 'Completed', value: 'completed' },
 							{ name: 'Failed', value: 'failed' },
 							{ name: 'Pending', value: 'pending' },
 							{ name: 'Processing', value: 'processing' },
+							{ name: 'Skipped', value: 'skipped' },
 							{ name: 'Warning', value: 'warning' },
 						],
 						default: '',
@@ -1194,7 +1196,7 @@ export class TornadoApi implements INodeType {
 		const returnData: INodeExecutionData[] = [];
 
 		const credentials = await this.getCredentials('tornadoApi');
-		const baseUrl = credentials.baseUrl as string;
+		const baseUrl = (credentials.baseUrl as string).replace(/\/+$/, '');
 
 		for (let i = 0; i < items.length; i++) {
 			try {
@@ -1252,7 +1254,7 @@ export class TornadoApi implements INodeType {
 						if (additionalOptions.live_recording) body.live_recording = additionalOptions.live_recording;
 						if (additionalOptions.live_from_start) body.live_from_start = additionalOptions.live_from_start;
 						if (additionalOptions.max_duration && additionalOptions.max_duration > 0) body.max_duration = additionalOptions.max_duration;
-						if (additionalOptions.wait_for_live) body.wait_for_live = additionalOptions.wait_for_live;
+						if (additionalOptions.wait_for_live) body.wait_for_video = additionalOptions.wait_for_live;
 						if (additionalOptions.paused) body.paused = additionalOptions.paused;
 						if (additionalOptions.enable_progress_webhook) body.enable_progress_webhook = additionalOptions.enable_progress_webhook;
 
@@ -1273,7 +1275,7 @@ export class TornadoApi implements INodeType {
 
 						responseData = await this.helpers.httpRequest({
 							method: 'GET',
-							url: `${baseUrl}/jobs/${jobId}`,
+							url: `${baseUrl}/jobs/${encodeURIComponent(jobId)}`,
 							json: true,
 							headers: {
 								'x-api-key': credentials.apiKey as string,
@@ -1309,7 +1311,7 @@ export class TornadoApi implements INodeType {
 
 						responseData = await this.helpers.httpRequest({
 							method: 'DELETE',
-							url: `${baseUrl}/jobs/${jobId}`,
+							url: `${baseUrl}/jobs/${encodeURIComponent(jobId)}`,
 							json: true,
 							headers: {
 								'x-api-key': credentials.apiKey as string,
@@ -1322,7 +1324,7 @@ export class TornadoApi implements INodeType {
 
 						responseData = await this.helpers.httpRequest({
 							method: 'POST',
-							url: `${baseUrl}/jobs/${jobId}/retry`,
+							url: `${baseUrl}/jobs/${encodeURIComponent(jobId)}/retry`,
 							json: true,
 							headers: {
 								'x-api-key': credentials.apiKey as string,
@@ -1335,7 +1337,7 @@ export class TornadoApi implements INodeType {
 
 						responseData = await this.helpers.httpRequest({
 							method: 'DELETE',
-							url: `${baseUrl}/jobs/${jobId}/file`,
+							url: `${baseUrl}/jobs/${encodeURIComponent(jobId)}/file`,
 							json: true,
 							headers: {
 								'x-api-key': credentials.apiKey as string,
@@ -1404,7 +1406,7 @@ export class TornadoApi implements INodeType {
 						if (bulkOptions.live_recording) body.live_recording = bulkOptions.live_recording;
 						if (bulkOptions.live_from_start) body.live_from_start = bulkOptions.live_from_start;
 						if (bulkOptions.max_duration && bulkOptions.max_duration > 0) body.max_duration = bulkOptions.max_duration;
-						if (bulkOptions.wait_for_live) body.wait_for_live = bulkOptions.wait_for_live;
+						if (bulkOptions.wait_for_live) body.wait_for_video = bulkOptions.wait_for_live;
 
 						responseData = await this.helpers.httpRequest({
 							method: 'POST',
@@ -1426,7 +1428,7 @@ export class TornadoApi implements INodeType {
 
 						responseData = await this.helpers.httpRequest({
 							method: 'GET',
-							url: `${baseUrl}/batch/${batchId}`,
+							url: `${baseUrl}/batch/${encodeURIComponent(batchId)}`,
 							json: true,
 							headers: {
 								'x-api-key': credentials.apiKey as string,
@@ -1442,7 +1444,7 @@ export class TornadoApi implements INodeType {
 
 						responseData = await this.helpers.httpRequest({
 							method: 'PATCH',
-							url: `${baseUrl}/batch/${batchId}/jobs`,
+							url: `${baseUrl}/batch/${encodeURIComponent(batchId)}/jobs`,
 							body: { renames: renames.renameItems || [] },
 							json: true,
 							headers: {
@@ -1457,7 +1459,7 @@ export class TornadoApi implements INodeType {
 
 						responseData = await this.helpers.httpRequest({
 							method: 'POST',
-							url: `${baseUrl}/batch/${batchId}/start`,
+							url: `${baseUrl}/batch/${encodeURIComponent(batchId)}/start`,
 							json: true,
 							headers: {
 								'x-api-key': credentials.apiKey as string,
@@ -1563,7 +1565,7 @@ export class TornadoApi implements INodeType {
 						const opts = this.getNodeParameter('s3Options', i) as { folder_prefix?: string; folder_name?: string };
 						const body: Record<string, unknown> = { endpoint, bucket, region, access_key, secret_key };
 						if (opts.folder_prefix) body.folder_prefix = opts.folder_prefix;
-						if (opts.folder_name) body.folder_name = opts.folder_name;
+						if (opts.folder_name) body.base_folder = opts.folder_name;
 						responseData = await this.helpers.httpRequest({ method: 'POST', url: `${baseUrl}/user/s3`, body, json: true, headers: { 'x-api-key': credentials.apiKey as string, 'Content-Type': 'application/json' } });
 					}
 
@@ -1579,7 +1581,7 @@ export class TornadoApi implements INodeType {
 						if (opts.account_key) body.account_key = opts.account_key;
 						if (opts.sas_token) body.sas_token = opts.sas_token;
 						if (opts.folder_prefix) body.folder_prefix = opts.folder_prefix;
-						if (opts.folder_name) body.folder_name = opts.folder_name;
+						if (opts.folder_name) body.base_folder = opts.folder_name;
 						responseData = await this.helpers.httpRequest({ method: 'POST', url: `${baseUrl}/user/blob`, body, json: true, headers: { 'x-api-key': credentials.apiKey as string, 'Content-Type': 'application/json' } });
 					}
 
@@ -1594,7 +1596,7 @@ export class TornadoApi implements INodeType {
 						const opts = this.getNodeParameter('gcsOptions', i) as { folder_prefix?: string; folder_name?: string };
 						const body: Record<string, unknown> = { project_id, bucket, service_account_json };
 						if (opts.folder_prefix) body.folder_prefix = opts.folder_prefix;
-						if (opts.folder_name) body.folder_name = opts.folder_name;
+						if (opts.folder_name) body.base_folder = opts.folder_name;
 						responseData = await this.helpers.httpRequest({ method: 'POST', url: `${baseUrl}/user/gcs`, body, json: true, headers: { 'x-api-key': credentials.apiKey as string, 'Content-Type': 'application/json' } });
 					}
 
@@ -1610,7 +1612,7 @@ export class TornadoApi implements INodeType {
 						const opts = this.getNodeParameter('ossOptions', i) as { folder_prefix?: string; folder_name?: string };
 						const body: Record<string, unknown> = { endpoint, bucket, access_key_id, access_key_secret };
 						if (opts.folder_prefix) body.folder_prefix = opts.folder_prefix;
-						if (opts.folder_name) body.folder_name = opts.folder_name;
+						if (opts.folder_name) body.base_folder = opts.folder_name;
 						responseData = await this.helpers.httpRequest({ method: 'POST', url: `${baseUrl}/user/oss`, body, json: true, headers: { 'x-api-key': credentials.apiKey as string, 'Content-Type': 'application/json' } });
 					}
 
@@ -1667,7 +1669,10 @@ export class TornadoApi implements INodeType {
 					returnData.push({ json: { error: (error as Error).message }, pairedItem: { item: i } });
 					continue;
 				}
-				throw new NodeApiError(this.getNode(), { message: (error as Error).message } as unknown as JsonObject);
+				if (error instanceof NodeOperationError) throw error;
+				const reply = (error as { response?: { data?: { error?: unknown } } }).response?.data;
+				const description = typeof reply?.error === 'string' ? reply.error : undefined;
+				throw new NodeApiError(this.getNode(), error as JsonObject, { itemIndex: i, description });
 			}
 		}
 
