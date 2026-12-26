@@ -1,5 +1,7 @@
 # 🌪️ Tornado API for n8n
 
+Every operation, parameter and event: [GUIDE.md](https://github.com/Lax3n/TornadoAPI_N8N/blob/main/GUIDE.md).
+
 Download YouTube videos & Spotify podcasts directly in your n8n workflows.
 
 Updating from an earlier version? Some saved workflows change behaviour: read the [changelog](https://github.com/Lax3n/TornadoAPI_N8N/blob/HEAD/CHANGELOG.md) first.
