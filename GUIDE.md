@@ -1,6 +1,6 @@
 # Tornado API node for n8n: developer guide
 
-Describes the code as of December 25, 2026 (commit `3337ef9`). It does not describe the package published on npm: npm also has a version 1.3.2, published on February 24, 2026, but that build is older than this code.
+Describes version 1.4.0, as of December 26, 2026 (commit `cb2fb98`). This version is not on npm yet: npm still serves 1.3.2, published on February 24, 2026, which behaves differently. The [changelog](CHANGELOG.md) lists what changes for saved workflows.
 
 This package adds two nodes to n8n: **Tornado API**, which calls the API, and **Tornado API Trigger**, which receives its webhooks. For a user-level introduction, read the [README](README.md).
 
@@ -15,6 +15,8 @@ This package adds two nodes to n8n: **Tornado API**, which calls the API, and **
 | `index.ts` | Package entry point. n8n loads the nodes from the `n8n` section of `package.json` |
 | `eslint.config.mjs`, `tsconfig.json` | Lint and TypeScript settings |
 | `Dockerfile`, `docker-compose.yml` | Local n8n with the node installed |
+| `tests/nodes.test.cjs` | Unit tests of both nodes, run on the built files |
+| `CHANGELOG.md` | Changes that affect saved workflows. Published with the package |
 | `gulpfile.js` | Left over from an earlier build. The current scripts do not call it |
 
 ## Install
@@ -35,11 +37,9 @@ Create a credential of type **Tornado API** (`tornadoApi`).
 |---|---|---|
 | `apiKey` | None | Sent in the `x-api-key` header |
 | `baseUrl` | `https://api.tornadoapi.io` | Jobs, batches, storage, notifications, usage |
-| `dashboardBaseUrl` | `https://dash.tornadoapi.io` | Dashboard operations |
+| `dashboardBaseUrl` | `https://dash.tornadoapi.io` | No longer used |
 
-The **Test** button calls `GET /usage` on `baseUrl`. It does not test `dashboardBaseUrl`.
-
-Enter `baseUrl` without a trailing slash. The node removes a trailing slash from the dashboard URL only.
+The **Test** button calls `GET /usage` on `baseUrl`. Enter `baseUrl` without a trailing slash: the operations remove it, but the test does not.
 
 ## Operations
 
@@ -50,7 +50,7 @@ Enter `baseUrl` without a trailing slash. The node removes a trailing slash from
 | Create (`create`) | `POST /jobs` | Video URL and options |
 | Create Bulk (`createBulk`) | `POST /jobs/bulk` | List of URLs, optional filename for each |
 | Get Status (`getStatus`) | `GET /jobs/{id}` | Job ID |
-| List (`list`) | `GET /jobs` | `limit` (1 to 100, default 50), `offset`, `status` |
+| List (`list`) | `GET /jobs` | `limit` (1 to 100, default 50), `offset`, `status` (also `cancelled` and `skipped`) |
 | Cancel (`cancel`) | `DELETE /jobs/{id}` | Job ID |
 | Retry (`retry`) | `POST /jobs/{id}/retry` | Job ID |
 | Delete File (`deleteFile`) | `DELETE /jobs/{id}/file` | Job ID |
@@ -70,16 +70,13 @@ Use **Start** for a batch whose jobs were created paused.
 
 ### Dashboard
 
-**These six operations do not work with an API key.** The dashboard routes require a signed-in dashboard session, and the node sends only `x-api-key`. Changing `dashboardBaseUrl` does not help. To read your usage, use **Account > `getUsage`** (`GET /usage`).
+**These six operations do not work.** The dashboard answers only a signed-in user, not an API key. They stay in the node so that saved workflows still open. They send no request and fail with a message that names the operations to use instead.
 
-| Operation | Request |
+| Operation | Use instead |
 |---|---|
-| `getStats` | `GET /dashboard/stats` |
-| `getDaily` | `GET /dashboard/daily` |
-| `getCluster` | `GET /dashboard/cluster` |
-| `getBilling` | `GET /dashboard/billing` |
-| `getJobs` | `GET /dashboard/jobs` |
-| `getBatches` | `GET /dashboard/batches` |
+| `getStats`, `getDaily`, `getCluster`, `getBilling` | **Account > `getUsage`** |
+| `getJobs` | **Job > `list`** |
+| `getBatches` | **Batch > `getStatus`** |
 
 ### Storage
 
@@ -114,15 +111,16 @@ Slack levels are `all`, `errors_only` and `warnings_only`.
 | `quality_preset` | `highest`, `high`, `medium`, `low`, `lowest`. **No effect.** The API accepts the value but does not use it |
 | `clip_start`, `clip_end` | Download only one part |
 | `live_recording`, `live_from_start`, `max_duration` | Live streams. `max_duration` limits live recordings only: on-demand videos are delivered, and billed, in full |
-| `wait_for_live` | **No effect.** The API field is `wait_for_video`; the API ignores the name that the node sends |
+| `wait_for_live` | Wait for a scheduled stream. Sent to the API as `wait_for_video`. Leave it off for ordinary videos: the API then treats them as streams too |
 | `download_subtitles`, `download_thumbnail` | Extra files. Do not rely on the thumbnail for YouTube |
 | `folder`, `filename` | Destination path and name |
 | `paused` | Create a Spotify show batch without starting it, so that you can rename its jobs first |
 | `webhook_url`, `enable_progress_webhook` | Notifications to your URL |
 
-- The storage field **Folder Name** has no effect either: the node sends `folder_name`, and the API reads `base_folder`.
+- The storage field **Folder Name** is sent to the API as `base_folder`, the base folder of your files.
+- An expression can give a number for a text option, or text for a number or a checkbox: the node converts it. A value that it cannot convert is sent as it is, and the API refuses it.
 - With `best`, the node sends no resolution and the API uses its default.
-- Options that are off or empty are not sent. You cannot use the node to send an explicit `false`.
+- Options that are off or empty are not sent, nor is a `max_duration` of 0. You cannot use the node to send an explicit `false`.
 - Bulk creation has no `webhook_url`, `paused` or `enable_progress_webhook` option. The file name is set for each URL.
 
 ## Trigger node
@@ -138,40 +136,44 @@ The node does not register the URL for you.
 | Event | Passes when |
 |---|---|
 | `all` | Always |
-| `completed` (default) | `type` is `job_completed` and `status` is `Completed` |
-| `failed` | **Never.** The node expects `job_completed` with the status `Failed`, but the API sends a failure as `job_failed`, and refused content as `job_warning` |
+| `completed` (default) | `type` is `job_completed` |
+| `failed` | `type` is `job_failed` or `job_warning` (refused content: private, geo-blocked) |
+| `skipped` | `type` is `job_skipped` |
 | `batch_completed` | `type` is `batch_completed` |
 | `progress` | `type` is `progress` |
 
-**To be told about failures, choose `all`** and add an **IF** node that keeps `job_failed`, `job_warning` and `job_skipped`. The [webhook documentation](https://docs.tornadoapi.io/features/webhooks) lists every event.
+To receive several of these events in one workflow, choose `all` and filter on `type` with an **IF** node. The [webhook documentation](https://docs.tornadoapi.io/features/webhooks) lists every event.
 
-Two optional filters keep one job (`jobId`) or one batch (`batchId`). Only `batch_completed` carries a `batch_id`, so the batch filter drops every job event. The output is the received JSON body, unchanged.
+**Endpoint created in the Tornado dashboard.** You can also give the URL of the trigger to such an endpoint, for all the jobs of your organization. Its notifications look like `{ "event": "job.completed", "data": { "job_id": "..." } }`. The trigger copies the content of `data` to the top level and adds the matching `type` (`job_completed`), so `{{ $json.job_id }}` works in both cases. The dashboard sends no event for a skipped job.
 
-**The trigger does not verify who sent the request.** Treat its content as untrusted. Before an important action, use **Get Status** with the received job ID and rely on that answer.
+Two optional filters keep one job (`jobId`) or one batch (`batchId`). Among the notifications sent to the `webhook_url` of a job, only `batch_completed` carries a `batch_id`, so the batch filter drops the others. Apart from the additions above, the output is the received JSON body.
 
-For an event that does not match, the node returns `noWebhookResponse: true` and sends no answer itself. Depending on the n8n version, the sender may wait until it times out. To avoid this, choose `all` and filter with an **IF** node.
+**The trigger does not verify who sent the request**: neither the key nor the signature of an endpoint is checked. Treat its content as untrusted. Before an important action, use **Get Status** with the received job ID and rely on that answer.
+
+The trigger answers 200 to a notification that the filters exclude, without starting the workflow. It answers 400 to a body that is not a Tornado notification, even with `all`.
 
 ## Output and errors
 
 - Each input item gives one output item. A list is returned inside one item, so use **Split Out** to handle each entry.
-- With **Continue On Fail**, a failed item gives `{ "error": "<message>" }`. The next items still run.
-- Without it, the node stops with an n8n API error.
+- With **Continue On Fail**, a failed item gives `{ "error": "<message>", "message": "<explanation of the API>" }`. `message` is absent when the API gave no explanation. The next items still run.
+- Without it, the node stops with an n8n error that shows the explanation of the API.
 - The node does not retry. Use **Retry On Fail** in the node settings for read operations only. Never use it on **Create**, **Create Bulk** or **Retry**: n8n runs the whole node again, so the items that had already succeeded are created and billed a second time. Use **Continue On Fail**, look at **List**, then submit only the items in error.
 - The action node does not wait for a download to finish. Use the trigger, or a loop with **Wait** and **Get Status**.
 
 | Symptom | Check |
 |---|---|
 | Credential test fails | API key and `baseUrl` |
-| Dashboard operations fail | Expected with an API key: use `getUsage` |
-| Unexpected 404 | Trailing slash in `baseUrl`, or wrong ID |
-| Trigger never runs | Workflow active, production URL used, URL reachable from the internet, event filter (`failed` never passes, see above) |
-| Option has no effect | Its value is empty, off, or `best`; or it is `quality_preset`, `wait_for_live` or **Folder Name** |
+| Credential test fails, but operations work | Trailing slash in `baseUrl` |
+| Dashboard operations fail | Expected: see [Dashboard](#dashboard) |
+| Unexpected 404 | Wrong ID |
+| Trigger never runs | Workflow active, production URL used, URL reachable from the internet, event and ID filters |
+| Option has no effect | Its value is empty, off, or `best`; or it is `quality_preset` |
 
 ## Compatibility
 
 | Item | Value in the code |
 |---|---|
-| Package version | `1.3.2` |
+| Package version | `1.4.0` |
 | n8n nodes API version | `1` |
 | Peer dependency | `n8n-workflow`, any version |
 | Development version | `n8n-workflow` `^2.10.0`, TypeScript `^5.3.0` |
@@ -185,8 +187,7 @@ When a node is available to an AI agent, the agent may call operations that crea
 
 ```bash
 npm ci
-npm run lint
-npm run build
+npm test
 ```
 
 | Script | Command | Effect |
@@ -195,7 +196,7 @@ npm run build
 | `dev` | `tsc --watch` | Recompiles TypeScript on change |
 | `lint`, `lintfix` | `n8n-node lint` | Checks, or fixes, the rules for community nodes |
 | `format` | `prettier` | Rewrites `nodes` and `credentials` |
-| `test` | `n8n-node lint` | Same as `lint`. There are no unit tests |
+| `test` | lint, build, then `node --test` | Everything above, and the unit tests. They call neither n8n nor the API |
 
 To try the node in a container, build first:
 
@@ -214,10 +215,10 @@ The `Dockerfile` copies the folder and installs production dependencies. It does
 The repository has no automated release.
 
 1. Update `version` in `package.json` and refresh `package-lock.json`.
-2. Run the lint and the build.
+2. Date the version in `CHANGELOG.md`, then run `npm test`.
 3. Test in a local n8n: credential test, Get Metadata, one short Create, Get Status, and the trigger.
-4. Run `npm pack --dry-run`. The archive should contain `dist/`, `package.json` and the README.
-5. Run `npm publish`. The `prepublishOnly` script builds again.
+4. Run `npm pack --dry-run`. The archive should contain `dist/`, `package.json`, the README and the changelog.
+5. Run `npm publish`. The `prepublishOnly` script runs `npm test` again and stops the publication if it fails.
 6. Install the published version in a clean n8n.
 
 npm does not let you reuse a version number. To fix a bad release, publish a new version.
@@ -227,8 +228,9 @@ npm does not let you reuse a version number. To fix a bad release, publish a new
 | Change | Update together |
 |---|---|
 | New operation | Operation list, its parameters with `displayOptions`, the request in `execute`, and the README |
-| New option for jobs | **Create** and **Create Bulk** if both support it |
+| New option for jobs | `JOB_OPTIONS`, with its type and its API name if different, then **Create** and **Create Bulk** if both support it |
 | Rename an operation or parameter | Avoid it. Saved workflows store the internal names. Keep the old value and add a new one |
 | Credential field | `credentials/TornadoApi.credentials.ts` and the nodes that read it |
 | New node file | The `n8n.nodes` list in `package.json` |
-| Trigger event | Event list and filter in `webhook` |
+| Trigger event | `EVENTS`, with the `type` values that it accepts |
+| Any change that alters a saved workflow | `CHANGELOG.md` |

@@ -4,12 +4,13 @@ Every operation, parameter and event: [GUIDE.md](https://github.com/Lax3n/Tornad
 
 Download YouTube videos & Spotify podcasts directly in your n8n workflows.
 
+Updating from an earlier version? Some saved workflows change behaviour: read the [changelog](https://github.com/Lax3n/TornadoAPI_N8N/blob/HEAD/CHANGELOG.md) first.
+
 ## What's New in v1.1.0
 
 - **🎬 Video Clipping**: Extract segments with `clip_start` and `clip_end` timestamps
 - **📺 Live Stream Recording**: Record live streams with `live_recording`, `live_from_start`, `max_duration`
 - **📊 Resolution Selection**: Limit quality with `max_resolution` (4K, 1080p, 720p, etc.)
-- **📈 Dashboard Resource**: operations for stats, daily metrics, cluster activity, billing. They require a dashboard session and do not work with an API key
 - **🔔 Enhanced Webhook Trigger**: New events (`batch_completed`, `progress`) and `job_id` filter
 - **⚡ Progress Webhooks**: Get real-time updates during download/mux/upload stages
 
@@ -68,7 +69,7 @@ Creates a download job. Returns immediately with a `job_id`.
 | Live Recording | boolean | ❌ | Enable live stream mode |
 | Live From Start | boolean | ❌ | Record from stream beginning |
 | Max Duration | number | ❌ | Max recording duration (seconds) |
-| Wait for Video | boolean | ❌ | Wait for scheduled streams |
+| Wait for Live | boolean | ❌ | Wait for scheduled streams. Leave it off for ordinary videos |
 | Enable Progress Webhook | boolean | ❌ | Receive progress updates |
 
 **Output (YouTube):**
@@ -112,63 +113,11 @@ Check the current status of a job.
 
 ---
 
-### Dashboard Operations (NEW in v1.1.0)
+### Usage and Dashboard
 
-> These operations do not work with an API key: the dashboard routes require a signed-in session. To read your usage, use **Account > Get Usage**.
+Use **Account → Get Usage** to read your usage with your API key.
 
-#### Dashboard → Get Stats
-Get aggregated statistics for your API key.
-
-**Output:**
-```json
-{
-  "total_jobs": 1523,
-  "pending_jobs": 5,
-  "processing_jobs": 12,
-  "completed_jobs": 1450,
-  "failed_jobs": 56,
-  "storage_used_gb": 50.0,
-  "avg_processing_time_seconds": 45.2
-}
-```
-
-#### Dashboard → Get Daily Stats
-Get job statistics for the last 7 days.
-
-**Output:**
-```json
-{
-  "daily_stats": [
-    { "date": "2024-01-08", "completed": 45, "failed": 2 },
-    { "date": "2024-01-09", "completed": 62, "failed": 5 }
-  ]
-}
-```
-
-#### Dashboard → Get Cluster Stats
-Get real-time cluster activity.
-
-**Output:**
-```json
-{
-  "total_downloading": 45,
-  "total_muxing": 12,
-  "total_uploading": 8
-}
-```
-
-#### Dashboard → Get Billing
-Get Stripe billing information.
-
-**Output:**
-```json
-{
-  "billing_enabled": true,
-  "total_usage_gb": 45.67,
-  "period_start_formatted": "Jan 01, 2024",
-  "period_end_formatted": "Feb 01, 2024"
-}
-```
+The operations of the **Dashboard** resource do not work: the dashboard only answers a signed-in user, not an API key. They stay in the node so that saved workflows still open, and they fail with a message that names the operation to use instead: **Account → Get Usage**, **Job → List** or **Batch → Get Status**.
 
 ---
 
@@ -179,7 +128,8 @@ Listen for Tornado events in real-time.
 | Event | Description |
 |-------|-------------|
 | Job Completed | When a job finishes successfully |
-| Job Failed | When a job fails |
+| Job Failed | When a job fails or its content is refused |
+| Job Skipped | When a job is skipped because its content cannot be processed (protected Spotify episode) |
 | Batch Completed | When all episodes in a batch are done |
 | Progress Update | Real-time progress (downloading, muxing, uploading) |
 | Any Event | Trigger on all events |
@@ -187,6 +137,12 @@ Listen for Tornado events in real-time.
 **Filter Options:**
 - Filter by Job ID
 - Filter by Batch ID
+
+Give the URL of the trigger to Tornado in one of two ways:
+- as the **Webhook URL** of a job: its notifications look like the example below;
+- as an endpoint in the Tornado dashboard, for all the jobs of your organization. Its notifications look like `{ "event": "job.completed", "data": { "job_id": "..." } }`. The trigger adds the content of `data` and the matching `type` (`job_completed`) at the top level, so `{{ $json.job_id }}` works in both cases. It does not check the key or the signature of the endpoint. The dashboard sends no event for a skipped job.
+
+The trigger answers 400 to any other body.
 
 **Example Progress Webhook Payload:**
 ```json
@@ -259,11 +215,11 @@ Use n8n's **Wait** and **IF** nodes to poll for job completion:
 ```
 ┌─────────────┐    ┌─────────────┐    ┌─────────────┐    ┌─────────────┐    ┌─────────────┐
 │   Trigger   │ →  │ Tornado API │ →  │    Wait     │ →  │ Tornado API │ →  │     IF      │
-│  (Manual)   │    │ Job:Create  │    │  (5 sec)    │    │ Job:Status  │    │ Completed?  │
+│  (Manual)   │    │ Job:Create  │    │  (5 sec)    │    │ Job:Status  │    │ Finished?   │
 └─────────────┘    └─────────────┘    └─────────────┘    └─────────────┘    └─────────────┘
                          │                                      ▲                  │
                          ▼                                      │                  ▼
-                   { job_id: ... }                         Loop back         { s3_url: ... }
+                   { job_id: ... }                         Loop back         { status, s3_url }
 ```
 
 **Node 1 - Tornado API (Create):**
@@ -280,9 +236,11 @@ Use n8n's **Wait** and **IF** nodes to poll for job completion:
 - Job ID: `{{ $('Tornado API').item.json.job_id }}`
 
 **Node 4 - IF:**
-- Condition: `{{ $json.status }}` equals `Completed`
-- True: Continue to next step
+- Condition: `{{ !['Pending', 'Processing'].includes($json.status) }}` is true
+- True: The job is over. Use `s3_url` if `status` is `Completed`, handle the error otherwise
 - False: Loop back to Wait node
+
+Do not loop until the status is `Completed`: a failed job never reaches it, and the workflow would never stop.
 
 ---
 
@@ -297,7 +255,7 @@ Use n8n's **Wait** and **IF** nodes to poll for job completion:
 
 **Telegram Trigger:** Receives YouTube URL from user
 **Tornado Create:** URL = `{{ $json.message.text }}`
-**Wait + Loop:** Poll every 5 seconds until status = Completed
+**Wait + Loop:** Poll every 5 seconds until the job is over, as in Example 1
 **Telegram Send:** Video URL = `{{ $json.s3_url }}`
 
 ---
@@ -306,8 +264,8 @@ Use n8n's **Wait** and **IF** nodes to poll for job completion:
 
 ```
 ┌─────────────┐    ┌─────────────┐    ┌─────────────┐    ┌─────────────┐
-│   Trigger   │ →  │ Tornado API │ →  │  Split In   │ →  │ Tornado API │
-│             │    │ Job:Create  │    │   Batches   │    │ Job:Status  │
+│   Trigger   │ →  │ Tornado API │ →  │  Split Out  │ →  │ Tornado API │
+│             │    │ Job:Create  │    │             │    │ Job:Status  │
 └─────────────┘    └─────────────┘    └─────────────┘    └─────────────┘
                          │                                      │
                          ▼                                      ▼
@@ -319,13 +277,12 @@ Use n8n's **Wait** and **IF** nodes to poll for job completion:
 - URL: `https://open.spotify.com/show/...`
 - Folder: `my-podcast`
 
-**Split In Batches:**
-- Input: `{{ $json.episode_jobs }}`
-- Batch Size: 10
+**Split Out:** (one item per episode)
+- Fields To Split Out: `episode_jobs`
 
 **Tornado Get Status (with Wait + Loop):**
-- Job ID: `{{ $json }}`
-- Loop until status = Completed
+- Job ID: `{{ $json.episode_jobs ?? $json.id }}` (`id` is the job ID on the next passes)
+- Loop until the job is over, as in Example 1
 
 ---
 
@@ -337,7 +294,7 @@ Use your own S3 bucket (AWS, Cloudflare R2, MinIO):
 ┌─────────────┐    ┌─────────────┐    ┌─────────────┐    ┌─────────────┐
 │   Manual    │ →  │ Tornado API │ →  │ Tornado API │ →  │    Wait     │
 │   Trigger   │    │ Storage:    │    │ Job:Create  │    │  + Loop     │
-│             │    │ Configure   │    │             │    │             │
+│             │    │ Configure S3│    │             │    │             │
 └─────────────┘    └─────────────┘    └─────────────┘    └─────────────┘
                          │                                      │
                          ▼                                      ▼
@@ -345,15 +302,15 @@ Use your own S3 bucket (AWS, Cloudflare R2, MinIO):
                                                     YOUR bucket!
 ```
 
-**Node 1 - Tornado API (Configure Bucket):**
+**Node 1 - Tornado API (Configure S3):**
 - Resource: **Storage**
-- Operation: **Configure Bucket**
-- Provider: Amazon S3 / Cloudflare R2 / MinIO
+- Operation: **Configure S3**
 - Endpoint URL: `https://s3.us-east-1.amazonaws.com`
 - Bucket Name: `my-videos-bucket`
 - Region: `us-east-1`
 - Access Key ID: `AKIA...`
 - Secret Access Key: `********`
+- S3 Options → Folder Name (optional): base folder of your files, `videos` by default
 
 **Node 2 - Tornado API (Create Job):**
 - Resource: Job
@@ -379,12 +336,13 @@ Use your own S3 bucket (AWS, Cloudflare R2, MinIO):
 ┌─────────────┐
 │ Tornado API │
 │ Storage:    │
-│ Configure   │
+│ Configure S3│
 └─────────────┘
 ```
 
 **Settings for R2:**
-- Provider: **Cloudflare R2**
+- Resource: **Storage**
+- Operation: **Configure S3**
 - Endpoint URL: `https://YOUR_ACCOUNT_ID.r2.cloudflarestorage.com`
 - Bucket Name: `my-r2-bucket`
 - Region: `auto`
@@ -401,12 +359,12 @@ If you want to stop using your custom bucket:
 ┌─────────────┐
 │ Tornado API │
 │ Storage:    │
-│ Reset       │
+│ Delete S3   │
 └─────────────┘
 ```
 
 - Resource: **Storage**
-- Operation: **Reset to Default**
+- Operation: **Delete S3**
 
 Files will be uploaded to Tornado's default storage again.
 
@@ -420,6 +378,11 @@ Files will be uploaded to Tornado's default storage again.
 | `Processing` | Downloading/encoding | ❌ |
 | `Completed` | Done! | ✅ |
 | `Failed` | Error occurred | ❌ |
+| `Warning` | Content refused (private, geo-blocked, etc.) | ❌ |
+| `Skipped` | Content that cannot be processed | ❌ |
+| `Cancelled`, `CancelledByAdmin` | Stopped before the end | ❌ |
+
+Every status except `Pending` and `Processing` is final.
 
 ## 📍 Processing Steps
 
@@ -440,7 +403,7 @@ Use the **IF** node to handle errors:
 ```
 ┌─────────────┐    ┌─────────────┐    ┌─────────────┐
 │ Tornado API │ →  │     IF      │ →  │   Success   │
-│ Job:Wait    │    │status=Done? │    │   Path      │
+│ Job:Status  │    │status=Done? │    │   Path      │
 └─────────────┘    └─────────────┘    └─────────────┘
                          │
                          ▼ (else)
@@ -463,7 +426,7 @@ Use the **IF** node to handle errors:
 
 ```bash
 git clone https://github.com/Lax3n/TornadoAPI_N8N
-cd n8n-nodes-tornado-api
+cd TornadoAPI_N8N
 npm install
 npm run build
 ```
@@ -498,7 +461,7 @@ To publish this node so others can install it via `npm install`:
 ### 1. Prerequisites
 
 - npm account ([npmjs.com](https://www.npmjs.com/))
-- Node.js 18+ installed
+- Node.js 20+ installed
 
 ### 2. Login to npm
 
@@ -519,10 +482,11 @@ Ensure these fields are correct:
 }
 ```
 
-### 4. Build & Publish
+### 4. Publish
+
+Describe the changes in `CHANGELOG.md`, then publish. `npm publish` first runs the lint, the build and the tests, and stops if one of them fails.
 
 ```bash
-npm run build
 npm publish
 ```
 
