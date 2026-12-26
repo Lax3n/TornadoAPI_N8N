@@ -39,7 +39,7 @@ Create a credential of type **Tornado API** (`tornadoApi`).
 | `baseUrl` | `https://api.tornadoapi.io` | Jobs, batches, storage, notifications, usage |
 | `dashboardBaseUrl` | `https://dash.tornadoapi.io` | No longer used |
 
-The **Test** button calls `GET /usage` on `baseUrl`. Enter `baseUrl` without a trailing slash: the operations remove it, but the test does not.
+The **Test** button calls `GET /usage` on `baseUrl`.
 
 ## Operations
 
@@ -50,7 +50,7 @@ The **Test** button calls `GET /usage` on `baseUrl`. Enter `baseUrl` without a t
 | Create (`create`) | `POST /jobs` | Video URL and options |
 | Create Bulk (`createBulk`) | `POST /jobs/bulk` | List of URLs, optional filename for each |
 | Get Status (`getStatus`) | `GET /jobs/{id}` | Job ID |
-| List (`list`) | `GET /jobs` | `limit` (1 to 100, default 50), `offset`, `status` (also `cancelled` and `skipped`) |
+| List (`list`) | `GET /jobs` | `limit` (1 to 100; the API returns 20 when you do not add the option), `offset`, `status` (also `cancelled` and `skipped`) |
 | Cancel (`cancel`) | `DELETE /jobs/{id}` | Job ID |
 | Retry (`retry`) | `POST /jobs/{id}/retry` | Job ID |
 | Delete File (`deleteFile`) | `DELETE /jobs/{id}/file` | Job ID |
@@ -89,7 +89,7 @@ Use **Start** for a batch whose jobs were created paused.
 
 `configureBucket` and `resetBucket` are legacy operations. In this code they use `/user/s3`. In the package published on npm as 1.3.2 they still call `/user/bucket`, a route that the API no longer has, so they fail there. Their provider field has no effect. Use the S3 operations in new workflows.
 
-These operations change the storage of the whole account, not of one job.
+These operations change the storage of every new job created with this API key, not of one job. Your other keys and the storage of your organization do not change.
 
 ### Notification and account
 
@@ -142,9 +142,9 @@ The node does not register the URL for you.
 | `batch_completed` | `type` is `batch_completed` |
 | `progress` | `type` is `progress` |
 
-To receive several of these events in one workflow, choose `all` and filter on `type` with an **IF** node. The [webhook documentation](https://docs.tornadoapi.io/features/webhooks) lists every event.
+To receive several of these events in one workflow, choose `all` and filter on `type` with an **IF** node. The [webhook documentation](https://docs.tornadoapi.io/features/webhooks) describes the main events. With `all`, the workflow also starts on `job_processing`, and on `alert_retry_failure`, sent when an attempt fails and the job continues. Keep the types you want: do not treat every other type as a failure.
 
-**Endpoint created in the Tornado dashboard.** You can also give the URL of the trigger to such an endpoint, for all the jobs of your organization. Its notifications look like `{ "event": "job.completed", "data": { "job_id": "..." } }`. The trigger copies the content of `data` to the top level and adds the matching `type` (`job_completed`), so `{{ $json.job_id }}` works in both cases. The dashboard sends no event for a skipped job.
+**Endpoint created in the Tornado dashboard.** You can also give the URL of the trigger to such an endpoint, for all the jobs of your organization. Its notifications look like `{ "event": "job.completed", "data": { "job_id": "..." } }`. The trigger copies the content of `data` to the top level and adds the matching `type` (`job_completed`), so `{{ $json.job_id }}` works in both cases. The dashboard sends no event for a skipped job or a finished batch: for a batch, use `webhook_url`.
 
 Two optional filters keep one job (`jobId`) or one batch (`batchId`). Among the notifications sent to the `webhook_url` of a job, only `batch_completed` carries a `batch_id`, so the batch filter drops the others. Apart from the additions above, the output is the received JSON body.
 
@@ -157,13 +157,12 @@ The trigger answers 200 to a notification that the filters exclude, without star
 - Each input item gives one output item. A list is returned inside one item, so use **Split Out** to handle each entry.
 - With **Continue On Fail**, a failed item gives `{ "error": "<message>", "message": "<explanation of the API>" }`. `message` is absent when the API gave no explanation. The next items still run.
 - Without it, the node stops with an n8n error that shows the explanation of the API.
-- The node does not retry. Use **Retry On Fail** in the node settings for read operations only. Never use it on **Create**, **Create Bulk** or **Retry**: n8n runs the whole node again, so the items that had already succeeded are created and billed a second time. Use **Continue On Fail**, look at **List**, then submit only the items in error.
+- The node does not retry. Use **Retry On Fail** in the node settings for read operations only. Never use it on **Create**, **Create Bulk** or **Retry**: n8n runs the whole node again, so the items that had already succeeded are created and billed a second time. Use **Continue On Fail**, look at **List** (set `limit` to 100, and use `offset` to read further), then submit only the items in error.
 - The action node does not wait for a download to finish. Use the trigger, or a loop with **Wait** and **Get Status**.
 
 | Symptom | Check |
 |---|---|
 | Credential test fails | API key and `baseUrl` |
-| Credential test fails, but operations work | Trailing slash in `baseUrl` |
 | Dashboard operations fail | Expected: see [Dashboard](#dashboard) |
 | Unexpected 404 | Wrong ID |
 | Trigger never runs | Workflow active, production URL used, URL reachable from the internet, event and ID filters |
