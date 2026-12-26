@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-tornado-api",
-  "version": "1.3.2",
+  "version": "1.4.0",
   "description": "n8n node for Tornado API - Download TBs of YouTube videos & Spotify podcasts with advanced features",
   "keywords": [
     "n8n-community-node-package",
@@ -13,7 +13,6 @@
     "podcast",
     "mp4",
     "mp3",
-    "dashboard",
     "live-stream",
     "clipping"
   ],
@@ -34,11 +33,12 @@
     "format": "prettier nodes credentials --write",
     "lint": "n8n-node lint",
     "lintfix": "n8n-node lint --fix",
-    "test": "n8n-node lint",
-    "prepublishOnly": "npm run build"
+    "test": "npm run lint && npm run build && node --test tests/*.test.cjs",
+    "prepublishOnly": "npm test"
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "n8n": {
     "n8nNodesApiVersion": 1,

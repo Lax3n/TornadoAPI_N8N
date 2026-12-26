@@ -1,10 +1,59 @@
 import {
+	IDataObject,
 	IHookFunctions,
 	IWebhookFunctions,
 	INodeType,
 	INodeTypeDescription,
+	INodePropertyOptions,
 	IWebhookResponseData,
 } from 'n8n-workflow';
+
+// `types` are the notifications that start the workflow; without it, all of them do.
+const EVENTS: Array<INodePropertyOptions & { types?: string[] }> = [
+	{
+		name: 'Any Event',
+		value: 'all',
+		description: 'Triggers on any webhook event',
+	},
+	{
+		name: 'Batch Completed',
+		value: 'batch_completed',
+		description: 'Triggers when all episodes in a batch are done',
+		types: ['batch_completed'],
+	},
+	{
+		name: 'Job Completed',
+		value: 'completed',
+		description: 'Triggers when a job finishes successfully',
+		types: ['job_completed'],
+	},
+	{
+		name: 'Job Failed',
+		value: 'failed',
+		description: 'Triggers when a job fails or its content is refused (private, geo-blocked, etc.)',
+		types: ['job_failed', 'job_warning'],
+	},
+	{
+		name: 'Job Skipped',
+		value: 'skipped',
+		description: 'Triggers when a job is skipped because its content cannot be processed (protected Spotify episode)',
+		types: ['job_skipped'],
+	},
+	{
+		name: 'Progress Update',
+		value: 'progress',
+		description: 'Triggers on progress updates (downloading, muxing, uploading stages)',
+		types: ['progress'],
+	},
+];
+
+// The webhook URL of a job receives `{ type: 'job_completed', job_id, … }`. An endpoint created
+// in the dashboard receives `{ event: 'job.completed', data: { job_id, … } }`.
+function readNotification(body: IDataObject): IDataObject | undefined {
+	if (typeof body.type === 'string') return body;
+	if (typeof body.event !== 'string' || typeof body.data !== 'object' || body.data === null) return undefined;
+	return { ...(body.data as IDataObject), ...body, type: body.event.replace('.', '_') };
+}
 
 export class TornadoApiTrigger implements INodeType {
 	description: INodeTypeDescription = {
@@ -33,33 +82,7 @@ export class TornadoApiTrigger implements INodeType {
 				displayName: 'Event',
 				name: 'event',
 				type: 'options',
-				options: [
-					{
-						name: 'Any Event',
-						value: 'all',
-						description: 'Triggers on any webhook event',
-					},
-					{
-						name: 'Batch Completed',
-						value: 'batch_completed',
-						description: 'Triggers when all episodes in a batch are done',
-					},
-					{
-						name: 'Job Completed',
-						value: 'completed',
-						description: 'Triggers when a job finishes successfully',
-					},
-					{
-						name: 'Job Failed',
-						value: 'failed',
-						description: 'Triggers when a job fails',
-					},
-					{
-						name: 'Progress Update',
-						value: 'progress',
-						description: 'Triggers on progress updates (downloading, muxing, uploading stages)',
-					},
-				],
+				options: EVENTS.map(({ name, value, description }) => ({ name, value, description })),
 				default: 'completed',
 				description: 'The event to listen for',
 			},
@@ -82,7 +105,7 @@ export class TornadoApiTrigger implements INodeType {
 						name: 'batchId',
 						type: 'string',
 						default: '',
-						description: 'Only trigger for jobs belonging to this batch',
+						description: 'Only trigger for this batch. Notifications sent to the webhook URL of a job carry a batch ID only for Batch Completed.',
 					},
 				],
 			},
@@ -108,59 +131,28 @@ export class TornadoApiTrigger implements INodeType {
 	};
 
 	async webhook(this: IWebhookFunctions): Promise<IWebhookResponseData> {
-		const bodyData = this.getBodyData();
 		const event = this.getNodeParameter('event') as string;
 		const options = this.getNodeParameter('options') as { jobId?: string; batchId?: string };
 
-		// Extract type and status from the webhook payload
-		const webhookType = (bodyData.type as string)?.toLowerCase() || '';
-		const jobStatus = (bodyData.status as string)?.toLowerCase() || '';
-
-		// Filter by event type
-		if (event === 'completed') {
-			// Only trigger for job_completed with status Completed
-			if (webhookType !== 'job_completed' || jobStatus !== 'completed') {
-				return { noWebhookResponse: true };
-			}
-		}
-
-		if (event === 'failed') {
-			// Only trigger for job_completed with status Failed
-			if (webhookType !== 'job_completed' || jobStatus !== 'failed') {
-				return { noWebhookResponse: true };
-			}
-		}
-
-		if (event === 'batch_completed') {
-			// Only trigger for batch_completed type
-			if (webhookType !== 'batch_completed') {
-				return { noWebhookResponse: true };
-			}
-		}
-
-		if (event === 'progress') {
-			// Only trigger for progress type
-			if (webhookType !== 'progress') {
-				return { noWebhookResponse: true };
-			}
-		}
-
-		// Filter by job ID if specified
-		if (options.jobId && bodyData.job_id !== options.jobId) {
+		const notification = readNotification(this.getBodyData());
+		if (!notification) {
+			// Answering 200 would report as delivered a notification that nothing reads.
+			this.getResponseObject().status(400).json({ error: 'This is not a Tornado API notification' });
 			return { noWebhookResponse: true };
 		}
 
-		// Filter by batch ID if specified
-		if (options.batchId && bodyData.batch_id !== options.batchId) {
-			return { noWebhookResponse: true };
-		}
+		// An empty result still answers 200: without an answer, Tornado sends the
+		// notification again.
+		const types = EVENTS.find(({ value }) => value === event)?.types;
+		if (types && !types.includes(notification.type as string)) return {};
+		if (options.jobId && notification.job_id !== options.jobId) return {};
+		if (options.batchId && notification.batch_id !== options.batchId) return {};
 
-		// Return the webhook data
 		return {
 			workflowData: [
 				[
 					{
-						json: bodyData,
+						json: notification,
 					},
 				],
 			],
